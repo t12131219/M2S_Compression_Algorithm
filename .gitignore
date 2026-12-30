@@ -1,0 +1,35 @@
+# External heavy data & upstream reference repositories (reproducible via scripts/)
+/data
+/data/
+/third_party
+/third_party/
+
+# Compiled native C/C++ build artifacts
+*.so
+*.o
+*.a
+*.dylib
+*.dll
+src/m2s_compress/codecs/native/.alp_*.o
+src/m2s_compress/codecs/native/.fpzip_*.o
+src/m2s_compress/codecs/native/libm2s_codecs.*
+
+# Python bytecode, caches & packaging
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+
+# Editor / OS / temporary files
+.DS_Store
+*.swp
+*.swo
+*.tmp
+*.part
+.vscode/
+.idea/

@@ -1,0 +1,46 @@
+# M2S-Compress Benchmark Configuration
+chunk_size: 1024
+max_rows_per_dataset: 32768
+max_cells_per_dataset: 4000000
+min_rows_per_dataset: 4096
+seed: 42
+
+datasets:
+  - ETTh1
+  - ETTm1
+  - AppliancesEnergy
+  - AirQualityUCI
+  - BeijingAirQuality
+  - JenaClimate
+  - SyntheticDrift
+  - ETTh2
+  - ETTm2
+  - Weather
+  - ExchangeRate
+  - NationalIllness
+  - Electricity
+  - Traffic
+  - ElectricityLD
+
+# Canonical order matches CODEC_REGISTRY in general_codecs.py.
+univariate_codecs:
+  - gorilla
+  - chimp
+  - chimp128
+  - patas
+  - elf
+  - alp
+  - fpzip
+  - zstd
+  - lz4
+  - shuffle_zstd
+  - shuffle_lz4
+  - delta_shuffle_zstd
+
+network_profiles_mbps:
+  - name: nb_iot_edge
+    bandwidth_mbps: 1.0
+  - name: lte_edge
+    bandwidth_mbps: 10.0
+  - name: wifi_lan
+    bandwidth_mbps: 100.0
