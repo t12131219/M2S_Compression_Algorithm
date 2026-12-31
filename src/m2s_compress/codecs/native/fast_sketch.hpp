@@ -431,7 +431,8 @@ inline void build_deep_forest(const std::vector<std::vector<SketchEdge>>& target
 inline void build_corr_forest(const double* chunk, size_t rows, size_t cols,
                               double threshold, double delta, bool fallback,
                               const int32_t* previous, const double* features, int32_t* parents,
-                              int max_depth, bool allow_zstd_residual = true) {
+                              int max_depth, bool allow_zstd_residual = true,
+                              bool reuse_forest = false) {
     if (!cols) return;
     std::fill_n(parents, cols, -1);
     if (rows < 2 || cols < 2) return;
@@ -505,32 +506,55 @@ inline void build_corr_forest(const double* chunk, size_t rows, size_t cols,
 
     std::vector<std::vector<SketchEdge>> targets(cols);
     std::vector<std::vector<int32_t>> incoming(cols);
-    std::vector<BestNeighbors> candidates(!fallback && max_depth == 1 ? cols : 0);
-    auto add_edge = [&](size_t anchor, size_t target, double correlation) {
+    std::vector<BestNeighbors> candidates(cols > neighbor_limit ? cols : 0);
+    auto edge_gain = [&](size_t anchor, size_t target, double correlation) {
+        if (correlation <= 0 || correlation < threshold) return 0.;
         double gain = correlation;
         if (fallback) {
             double baseline = baselines[target];
-            if (baseline <= 0) return;
+            if (baseline <= 0) return 0.;
             double margin = !previous || previous[target] == int32_t(anchor)
                 ? delta : std::min(1., 1.5 * delta);
             gain = baseline - residual_sketch_cost(sketch.data() + anchor * count,
                 sketch.data() + target * count, adjacent.data() + anchor * count,
                 adjacent.data() + target * count, decimal_columns[anchor], decimal_columns[target],
                 next_columns[anchor], next_columns[target], count, rows, allow_zstd_residual);
-            if (gain <= margin * baseline) return;
+            if (gain <= margin * baseline) return 0.;
         }
+        return gain;
+    };
+    auto live_correlation = [&](size_t left, size_t right) {
+        U shared = valid[left] & valid[right];
+        double corr = shared == full
+            ? sketch_dot(unit.data() + left * count, unit.data() + right * count, count)
+            : shared_correlation(normalized.data() + left * count,
+                                 normalized.data() + right * count, shared);
+        return std::min(std::abs(corr), 1.);
+    };
+    if (reuse_forest && previous) {
+        size_t active = 0, retained = 0;
+        for (size_t target = 0; target < cols; ++target) {
+            int32_t anchor = previous[target];
+            if (anchor < 0 || size_t(anchor) >= cols || size_t(anchor) == target) continue;
+            ++active;
+            if (edge_gain(anchor, target, live_correlation(anchor, target)) > 0) {
+                parents[target] = anchor;
+                ++retained;
+            }
+        }
+        if (active && retained * 100 >= active * 85) return;
+        std::fill_n(parents, cols, -1);
+    }
+    auto add_edge = [&](size_t anchor, size_t target, double correlation) {
+        double gain = edge_gain(anchor, target, correlation);
+        if (gain <= 0) return;
         targets[anchor].push_back({int32_t(target), gain});
         if (max_depth == 1) incoming[target].push_back(int32_t(anchor));
     };
     for (size_t left = 0; left < cols; ++left) {
         for (size_t right = left + 1; right < cols; ++right) {
             if (fallback && baselines[left] <= 0 && baselines[right] <= 0) continue;
-            U shared = valid[left] & valid[right];
-            double corr = shared == full
-                ? sketch_dot(unit.data() + left * count, unit.data() + right * count, count)
-                : shared_correlation(normalized.data() + left * count,
-                                     normalized.data() + right * count, shared);
-            double weight = std::min(std::abs(corr), 1.);
+            double weight = live_correlation(left, right);
             if (weight <= 0 || weight < threshold) continue;
             if (candidates.empty()) {
                 add_edge(left, right, weight);
@@ -541,11 +565,25 @@ inline void build_corr_forest(const double* chunk, size_t rows, size_t cols,
             }
         }
     }
-    for (size_t target = 0; target < candidates.size(); ++target)
-        for (size_t i = 0; i < candidates[target].size; ++i) {
-            auto edge = candidates[target].edges[i];
-            add_edge(edge.channel, target, edge.weight);
+    for (size_t target = 0; target < candidates.size(); ++target) {
+        int32_t prior = previous ? previous[target] : -1;
+        auto& shortlist = candidates[target];
+        auto end = shortlist.edges.begin() + shortlist.size;
+        if (prior >= 0 && size_t(prior) < cols && size_t(prior) != target &&
+            std::none_of(shortlist.edges.begin(), end, [&](SketchEdge edge) { return edge.channel == prior; })) {
+            double weight = live_correlation(prior, target);
+            if (weight > 0 && weight >= threshold) {
+                // Reserve a slot for a qualifying previous parent, keeping the same budget.
+                if (shortlist.size == neighbor_limit) shortlist.edges.front() = {prior, weight};
+                else {
+                    *end = {prior, weight};
+                    ++end;
+                }
+            }
         }
+        for (auto it = shortlist.edges.begin(); it != end; ++it)
+            add_edge(it->channel, target, it->weight);
+    }
 
     if (max_depth != 1) {
         build_deep_forest(targets, max_depth, delta, previous, parents);

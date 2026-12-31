@@ -1,5 +1,6 @@
 from collections import Counter
 import io
+import os
 from itertools import product
 from pathlib import Path
 
@@ -12,7 +13,8 @@ from m2s_compress.codecs.base import verify_lossless
 from m2s_compress.codecs.general_codecs import CODEC_REGISTRY, get_codec
 from m2s_compress.codecs.native_bridge import (
     decode_const_rle, decode_mv_a, decode_mv_b, encode_mv_a, encode_mv_b, try_const_rle_encode,
-    NativeQueryStream, NativeRawColumns, encode_parallel,
+    NativeFileQueryStream, NativeQueryStream, NativeRawColumns, encode_parallel,
+    alp_stateful_decode_chunks, alp_stateful_encode_chunks,
 )
 from m2s_compress.datasets import load_dataset, synthetic_drift
 from m2s_compress.multivariate.correlation_graph import build_correlation_graph
@@ -399,9 +401,11 @@ def test_native_wide_star_forest_limits_parent_candidates():
     options = dict(enable_fallback=False, previous_parents=previous)
     uncapped = build_correlation_graph(values, sketch=strided_sketch(values), **options)
     assert uncapped[0] == 127
-    parents = build_correlation_graph(values, **options)
+    parents = build_correlation_graph(values, enable_fallback=False)
     assert parents[0] == -1
     np.testing.assert_array_equal(parents[1:], np.zeros(127, dtype=np.int32))
+    # The previous edge is still considered when its parent misses the shortlist.
+    np.testing.assert_array_equal(build_correlation_graph(values, **options), previous)
 
 
 def test_sherman_morrison_matches_discounted_design():
@@ -1208,3 +1212,102 @@ def test_path_b_residual_gate_after_live_bandwidth_switch(python_router):
         assert frame[_CHUNK.size + 2 * _DIRECTORY.size + offset + 16] == mode
     frames.extend(stream)
     _equal(np.vstack((values, values)), codec.decode(b"".join(frames)))
+
+
+@pytest.mark.parametrize("python_router", [False, True])
+def test_zone_map_roundtrip_and_zero_decode(python_router):
+    n = 32
+    values = np.zeros((5 * n, 2))
+    values[:, 1] = np.arange(len(values))
+    values[:n, 0] = np.nextafter(1., 2.)
+    values[n:2*n, 0] = np.finfo(float).max
+    values[2*n:3*n, 0] = 0.
+    values[2*n, 0] = np.inf
+    values[3*n:4*n, 0] = np.nextafter(0., 1.)
+    values[3*n, 0] = -0.
+    values[-len(SPECIAL_WORDS):, 0] = SPECIAL_WORDS.view(np.float64)
+    router = HybridBanditRouter() if python_router else None
+    codec = M2SCompressor(chunk_size=n, enable_zone_map=True, router=router)
+    payload = codec.encode(values)
+    assert payload.startswith(b"M2S\x05")
+    _equal(codec.decode(payload), values)
+    for source in (payload, io.BytesIO(payload)):
+        _equal(codec.decode_column(source, 0), values[:, 0])
+    stream = NativeQueryStream(payload)
+    _equal(stream.scan_cols([0])[0][0], values[:, 0])
+    _equal(stream.point_batch([0, 2*n, 3*n], [0, 0, 0])[0], values[[0, 2*n, 3*n], 0])
+    _equal(stream.slice(n-2, n+4, 0)[0], values[n-2:n+4, 0])
+    _equal(stream.decode_parallel(4)[0], values)
+    for op, compare in enumerate((np.greater, np.greater_equal, np.less, np.less_equal)):
+        for threshold in (0., 1., np.finfo(float).max, np.inf):
+            with np.errstate(invalid="ignore"):
+                expected = values[compare(values[:, 0], threshold), 1].sum()
+            total, stats = stream.filter_sum(0, 1, threshold, op)
+            assert total == expected
+            assert stats.chunks_skipped == stats.chunks_skipped_target + stats.chunks_pruned_zonemap
+    clean = NativeQueryStream(codec.encode(values[:n]))
+    total, stats = clean.filter_sum(0, 1, 2.)
+    assert total == 0 and stats.chunks_pruned_zonemap == 1 and stats.cols_decoded == 0
+    assert stats.bytes_read == 8 and stats.chunks_skipped_target == 0
+
+
+def test_alp_stateful_roundtrip_and_independent_frames():
+    rng = np.random.default_rng(41)
+    values = rng.integers(-10000, 10000, 103 * 1024 + 19).astype(float) / 100
+    values[97*1024:99*1024] = rng.normal(size=2*1024)
+    values.view(np.uint64)[99*1024:99*1024 + len(SPECIAL_WORDS)] = SPECIAL_WORDS
+    for reuse in (False, True):
+        payload = alp_stateful_encode_chunks(values, reuse=reuse)
+        _equal(alp_stateful_decode_chunks(payload, len(values)), values)
+        offset = 0
+        for first in range(0, len(values), 1024):
+            width = int.from_bytes(payload[offset:offset + 4], "little")
+            frame = payload[offset:offset + 4 + width]
+            expected = values[first:first + 1024]
+            _equal(alp_stateful_decode_chunks(frame, len(expected)), expected)
+            offset += len(frame)
+        assert offset == len(payload)
+
+
+def test_parallel_warm_start_preserves_correlated_cr():
+    rng = np.random.default_rng(37)
+    anchor = rng.integers(0, 10000, 48 * 1024) / 100.
+    values = anchor[:, None] + np.arange(40)[None, :] * .25
+    codec = M2SCompressor(enable_zone_map=True)
+    baseline, _ = encode_parallel(values, codec, 1)
+    for threads in (4, 8):
+        payload, _ = encode_parallel(values, codec, threads)
+        _equal(NativeQueryStream(payload).decode_parallel(threads)[0], values)
+        assert abs(len(baseline) / len(payload) - 1) < .02
+
+
+@pytest.mark.parametrize("layout", ["raw", "v4", "v5"])
+def test_file_queries_bitexact_and_pread_counts(tmp_path, layout):
+    n = 64
+    values = np.column_stack((np.repeat([1., 3., 0.], n), np.arange(3*n, dtype=float)))[:-3]
+    values[::31, 1] = -0.
+    path = tmp_path / "columns.bin"
+    raw = layout == "raw"
+    if raw:
+        data = b"".join(values[i:i+n].T.tobytes() for i in range(0, len(values), n))
+    else:
+        data = M2SCompressor(chunk_size=n, enable_zone_map=layout == "v5").encode(values)
+    with path.open("wb") as handle:
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+    file = NativeFileQueryStream(path, *values.shape, raw=raw, chunk_size=n)
+    projected, stats = file.scan_cols([1, 0, 1], drop_page_cache=True)
+    _equal(projected, values[:, [1, 0, 1]].T)
+    assert stats.pread_calls > 0 and stats.pread_bytes == stats.bytes_read
+    for op, compare in enumerate((np.greater, np.greater_equal, np.less, np.less_equal)):
+        total, stats = file.filter_sum(0, 1, 2., op, drop_page_cache=True)
+        assert total == values[compare(values[:, 0], 2.), 1].sum()
+        assert stats.pread_calls > 0 and stats.pread_bytes == stats.bytes_read
+    total, stats = file.filter_sum(0, 1, 4.)
+    assert total == 0
+    if layout == "v5":
+        assert stats.chunks_pruned_zonemap == 3 and stats.cols_decoded == 0
+        assert stats.pread_calls == 8 and stats.pread_bytes == 8 + 3*16 + 4
+    else:
+        assert stats.chunks_skipped_target == 3 and stats.chunks_pruned_zonemap == 0

@@ -6,7 +6,7 @@
 #include "mv_residual.hpp"
 #include "const_rle.hpp"
 #include "native_chunk_engine.hpp"
-#include "query_ops.hpp"
+#include "file_query_ops.hpp"
 #include <cstdlib>
 
 using namespace m2s;
@@ -56,6 +56,43 @@ UPSTREAM_XOR(chimp128, Chimp128)
 UPSTREAM_XOR(patas, Patas)
 UNIVARIATE(elf, elf_encode, elf_decode)
 UNIVARIATE(alp, official::encode, official::decode)
+
+extern "C" int m2s_alp_stateful_encode_chunks(const U* input, size_t rows, size_t chunk_rows,
+        uint8_t** output, size_t* length) noexcept {
+    return encode_buffer(output, length, [&](BitWriter& out) {
+        official::encode_chunks(out, input, rows, chunk_rows, true);
+    });
+}
+
+extern "C" int m2s_alp_independent_encode_chunks(const U* input, size_t rows, size_t chunk_rows,
+        uint8_t** output, size_t* length) noexcept {
+    return encode_buffer(output, length, [&](BitWriter& out) {
+        official::encode_chunks(out, input, rows, chunk_rows, false);
+    });
+}
+
+extern "C" int m2s_alp_stateful_decode_chunks(const uint8_t* input, size_t length, U* output,
+        size_t rows, size_t chunk_rows) noexcept {
+    try {
+        require(chunk_rows && chunk_rows <= official::vector_size);
+        while (rows) {
+            require(length >= 4);
+            uint32_t bytes;
+            std::memcpy(&bytes, input, 4);
+            require(bytes <= length - 4);
+            size_t count = std::min(rows, chunk_rows);
+            BitReader in(input + 4, bytes);
+            official::decode(in, output, count);
+            in.finish();
+            output += count;
+            rows -= count;
+            input += 4 + bytes;
+            length -= 4 + bytes;
+        }
+        require(!length);
+        return 0;
+    } catch (...) { return -1; }
+}
 
 extern "C" int m2s_fpzip_encode(const U* input, size_t n, uint8_t** out, size_t* length) {
     return encode_buffer(out, length, [&](BitWriter& stream) { fpzip::fpzip_encode(stream, input, n); });
@@ -193,9 +230,9 @@ extern "C" int m2s_encode_chunk_native(NativeChunkEngine* engine, const double* 
 }
 
 extern "C" int m2s_decode_chunk_native(const uint8_t* input, size_t size, size_t cols,
-                                      size_t rows, U* output) noexcept {
+                                      size_t rows, U* output, int zone_map) noexcept {
     try {
-        ChunkFrame frame(input, size, cols);
+        ChunkFrame frame(input, size, cols, zone_map);
         require(frame.rows == rows && (!cols || rows <= SIZE_MAX / 8 / cols));
         std::vector<DirectoryEntry> entries(cols);
         std::vector<uint8_t> state(cols), scratch;
@@ -233,9 +270,9 @@ extern "C" int m2s_decode_chunk_native(const uint8_t* input, size_t size, size_t
 
 extern "C" int m2s_decode_column_native(const uint8_t* input, size_t size, size_t cols,
                                        size_t rows, size_t column, U* output,
-                                       size_t* columns_decoded, size_t* bytes_read) noexcept {
+                                       size_t* columns_decoded, size_t* bytes_read, int zone_map) noexcept {
     try {
-        ChunkFrame frame(input, size, cols);
+        ChunkFrame frame(input, size, cols, zone_map);
         require(frame.rows == rows && column < cols);
         std::vector<DirectoryEntry> chain;
         std::unordered_set<int32_t> visited;
@@ -314,7 +351,7 @@ extern "C" int m2s_query_chunk_info(const q::Index* index, size_t chunk, size_t*
         info[0] = slice.start_row;
         info[1] = slice.rows;
         if (parents) {
-            ChunkFrame frame(slice.data, slice.size, index->cols);
+            ChunkFrame frame(slice.data, slice.size, index->cols, slice.zone_map);
             for (size_t j = 0; j < index->cols; ++j) parents[j] = frame.entry(j).parent;
         }
         return 0;
@@ -368,6 +405,24 @@ QUERY_OPERATORS(query, q::CompressedColumns)
 QUERY_OPERATORS(raw, q::RawColumns)
 #undef QUERY_OPERATORS
 
+#define FILE_QUERY_OPERATORS(prefix, raw) \
+extern "C" int m2s_##prefix##_scan_cols(const char* path, size_t rows, size_t cols, size_t chunk_rows, \
+        int drop_page_cache, const size_t* columns, size_t k, double* out, q::Stats* stats) noexcept { \
+    return q::timed_file(path, drop_page_cache, stats, [&](const q::QueryFile& file, size_t size, q::Stats& c) { \
+        q::file_scan<raw>(file, size, rows, cols, chunk_rows, columns, k, out, c); \
+    }); \
+} \
+extern "C" int m2s_##prefix##_filter_sum(const char* path, size_t rows, size_t cols, size_t chunk_rows, \
+        int drop_page_cache, size_t predicate, size_t target, double threshold, int op, \
+        double* out, q::Stats* stats) noexcept { \
+    return q::timed_file(path, drop_page_cache, stats, [&](const q::QueryFile& file, size_t size, q::Stats& c) { \
+        q::file_filter<raw>(file, size, rows, cols, chunk_rows, predicate, target, threshold, op, out, c); \
+    }); \
+}
+FILE_QUERY_OPERATORS(file_query, false)
+FILE_QUERY_OPERATORS(raw_file_query, true)
+#undef FILE_QUERY_OPERATORS
+
 extern "C" int m2s_encode_parallel(const EngineConfig* config, const double* input, size_t rows,
         size_t chunk_rows, int threads, uint8_t** output, size_t* length, q::Stats* stats) noexcept {
     *output = nullptr;
@@ -377,11 +432,21 @@ extern "C" int m2s_encode_parallel(const EngineConfig* config, const double* inp
                 (!config->cols || rows <= SIZE_MAX / 8 / config->cols));
         size_t chunks = rows / chunk_rows + bool(rows % chunk_rows);
         std::vector<std::vector<uint8_t>> frames(chunks);
-        q::parallel(chunks, threads, counters, [&](size_t first, size_t end, q::Stats&) {
+        const size_t warm_chunks = threads > 1 && chunks > 1 ? 1 : 0;
+        NativeChunkEngine warm(*config);
+        if (warm_chunks) {
+            auto warm_start = q::ticks();
+            warm.encode(input, chunk_rows);
+            frames[0] = std::move(warm.frame);
+            counters.cycles += q::ticks() - warm_start;
+        }
+        q::parallel(chunks - warm_chunks, threads, counters, [&](size_t first, size_t end, q::Stats&) {
+            if (first == end) return;
             NativeChunkEngine engine(*config);
-            for (size_t i = first; i < end; ++i) {
+            if (warm_chunks) engine.inherit(warm);
+            for (size_t i = first + warm_chunks; i < end + warm_chunks; ++i) {
                 size_t start = i * chunk_rows;
-                engine.encode(input + start * config->cols, std::min(chunk_rows, rows - start));
+                engine.encode(input + start * config->cols, std::min(chunk_rows, rows - start), i + 1);
                 frames[i] = engine.frame;
             }
         });
@@ -392,7 +457,7 @@ extern "C" int m2s_encode_parallel(const EngineConfig* config, const double* inp
         }
         auto* stream = static_cast<uint8_t*>(std::malloc(bytes));
         require(stream);
-        std::memcpy(stream, "M2S\x04", 4);
+        std::memcpy(stream, config->zone_map ? "M2S\x05" : "M2S\x04", 4);
         uint32_t cols = uint32_t(config->cols);
         std::memcpy(stream + 4, &cols, 4);
         size_t offset = 8;
@@ -413,7 +478,7 @@ extern "C" int m2s_decode_parallel(const q::Index* index, int threads,
             for (size_t i = first; i < end; ++i) {
                 const auto& chunk = index->chunks[i];
                 auto* dest = reinterpret_cast<U*>(output) + chunk.start_row * index->cols;
-                require(m2s_decode_chunk_native(chunk.data, chunk.size, index->cols, chunk.rows, dest) == 0);
+                require(m2s_decode_chunk_native(chunk.data, chunk.size, index->cols, chunk.rows, dest, chunk.zone_map) == 0);
                 local.bytes_read += chunk.size;
                 local.cols_decoded += index->cols;
             }

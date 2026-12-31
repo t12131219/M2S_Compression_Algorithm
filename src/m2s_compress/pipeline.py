@@ -21,6 +21,7 @@ from .router.adaptive_router import HybridBanditRouter
 from .router.features import extract_chunk_features, strided_sketch
 
 _MAGIC = b"M2S\x04"
+_ZONE_MAGIC = b"M2S\x05"
 _PREVIOUS_MAGIC = b"M2S\x03"
 _LEGACY_MAGIC = b"M2S\x02"
 _HEADER = struct.Struct("<4sI")
@@ -100,7 +101,8 @@ class M2SCompressor:
                  fixed_codec="alp", bandwidth_mbps=10., objective="cr", chunk_size=1024,
                  corr_threshold=0.75, delta=0.03, max_depth=1, static_graph=False,
                  path_a_only=False, router=None, enable_const_rle=True,
-                 enable_column_cache=None, router_mode="default", enable_mv_bypass=None):
+                 enable_column_cache=None, router_mode="default", enable_mv_bypass=None,
+                 enable_zone_map=False, reuse_forest=True):
         if not isinstance(chunk_size, int) or not 0 < chunk_size < 2**32:
             raise ValueError("chunk_size must be a positive uint32")
         if fixed_codec not in _CODEC_IDS:
@@ -122,6 +124,8 @@ class M2SCompressor:
         self.enable_mv_bypass = (enable_mv and objective == "e2e"
                                  if enable_mv_bypass is None else bool(enable_mv_bypass))
         self._use_native = router is None
+        self.enable_zone_map = bool(enable_zone_map)
+        self.reuse_forest = bool(reuse_forest)
         self._active_engines = set()
         self._router_mode = tuple(_ROUTER_PRESETS).index(router_mode)
         self._cache_override = -1 if enable_column_cache is None else int(enable_column_cache)
@@ -342,7 +346,7 @@ class M2SCompressor:
             self.delta, self.max_depth, _CODEC_TAGS[self.fixed_codec], self.enable_mv,
             self.enable_fallback, self.enable_router, self.static_graph, self.path_a_only,
             self.enable_const_rle, self.router.objective == "e2e", self._router_mode,
-            self._cache_override, self.enable_mv_bypass,
+            self._cache_override, self.enable_mv_bypass, self.enable_zone_map, self.reuse_forest,
         )
 
     def iter_encode(self, chunks, columns):
@@ -360,7 +364,7 @@ class M2SCompressor:
             engine = NativeChunkEngine(*self._native_config(columns))
             self._active_engines.add(engine)
         try:
-            yield _HEADER.pack(_MAGIC, columns)
+            yield _HEADER.pack(_ZONE_MAGIC if self.enable_zone_map else _MAGIC, columns)
             previous = None
             for chunk in chunks:
                 chunk = as_float64(chunk)
@@ -372,6 +376,19 @@ class M2SCompressor:
                         yield self._native_frame(engine, part)
                     else:
                         frame, previous = self._encode_chunk(part, previous)
+                        if self.enable_zone_map:
+                            end = _CHUNK.size + columns * _DIRECTORY.size
+                            zones = np.empty((columns, 2), dtype="<f4")
+                            for j, column in enumerate(part.T):
+                                if np.isnan(column).any() or not np.isfinite(column).any():
+                                    zones[j] = np.nan
+                                    continue
+                                lo, hi = column.min(), column.max()
+                                with np.errstate(over="ignore", under="ignore"):
+                                    a, b = np.float32(lo), np.float32(hi)
+                                    zones[j] = (np.nextafter(a, np.float32(-np.inf)) if a > lo else a,
+                                                np.nextafter(b, np.float32(np.inf)) if b < hi else b)
+                            frame = frame[:end] + zones.tobytes() + frame[end:]
                         yield frame
             yield _ROWS.pack(0)
         finally:
@@ -388,7 +405,7 @@ class M2SCompressor:
     @staticmethod
     def _read_header(source):
         magic, columns = _HEADER.unpack(_read_exact(source, _HEADER.size))
-        if magic not in (_MAGIC, _PREVIOUS_MAGIC, _LEGACY_MAGIC) or columns >= 2**31:
+        if magic not in (_ZONE_MAGIC, _MAGIC, _PREVIOUS_MAGIC, _LEGACY_MAGIC) or columns >= 2**31:
             raise ValueError("invalid M2S stream header")
         return columns, magic[-1]
 
@@ -403,11 +420,11 @@ class M2SCompressor:
                     raise ValueError("trailing bytes after M2S stream")
                 self.stats["decode_s"] += perf_counter() - start
                 return
-            if version == 4:
+            if version >= 4:
                 size_bytes = _read_exact(source, _ROWS.size)
                 size, = _ROWS.unpack(size_bytes)
-                frame = _ROWS.pack(rows) + size_bytes + _read_exact(source, columns * _DIRECTORY.size + size)
-                chunk = decode_chunk_native(frame, rows, columns)
+                frame = _ROWS.pack(rows) + size_bytes + _read_exact(source, columns * (_DIRECTORY.size + (8 if version == 5 else 0)) + size)
+                chunk = decode_chunk_native(frame, rows, columns, zone_map=version == 5)
                 self.stats["decode_s"] += perf_counter() - start
                 yield chunk
                 continue
@@ -482,16 +499,16 @@ class M2SCompressor:
                     raise ValueError("trailing bytes after M2S stream")
                 break
 
-            if version == 4:
+            if version >= 4:
                 size, = _ROWS.unpack(_read_exact(source, _ROWS.size))
                 directory = source.tell()
-                payload_start = directory + columns * _DIRECTORY.size
+                payload_start = directory + columns * (_DIRECTORY.size + (8 if version == 5 else 0))
                 next_chunk = payload_start + size
                 if next_chunk > end:
                     raise ValueError("truncated M2S v4 chunk")
                 if memory is not None:
                     values, decoded, read = decode_column_native(
-                        memory[directory - _CHUNK.size:next_chunk], rows, columns, col_idx,
+                        memory[directory - _CHUNK.size:next_chunk], rows, columns, col_idx, zone_map=version == 5,
                     )
                     bytes_read += read - _ROWS.size
                 else:

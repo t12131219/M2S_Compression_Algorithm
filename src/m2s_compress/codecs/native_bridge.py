@@ -1,6 +1,7 @@
 """Load the local C++ codec library and manage its buffer ownership."""
 
 import ctypes as ct
+import os
 from operator import index
 from functools import lru_cache
 from pathlib import Path
@@ -36,6 +37,12 @@ def _library():
         encoder.argtypes = [_POINTER] * (2 if mv else 1) + [_SIZE, ct.POINTER(_POINTER), ct.POINTER(_SIZE)]
         decoder.argtypes = [_POINTER, _SIZE] + [_POINTER] * (2 if mv else 1) + [_SIZE]
         encoder.restype = decoder.restype = ct.c_int
+    for mode in ("stateful", "independent"):
+        encoder = getattr(lib, f"m2s_alp_{mode}_encode_chunks")
+        encoder.argtypes = [_POINTER, _SIZE, _SIZE, ct.POINTER(_POINTER), ct.POINTER(_SIZE)]
+        encoder.restype = ct.c_int
+    lib.m2s_alp_stateful_decode_chunks.argtypes = [_POINTER, _SIZE, _POINTER, _SIZE, _SIZE]
+    lib.m2s_alp_stateful_decode_chunks.restype = ct.c_int
     for name in ("mv_a", "mv_b"):
         encoder = getattr(lib, f"m2s_{name}_encode_gated")
         encoder.argtypes = [_POINTER, _POINTER, _SIZE, ct.c_int,
@@ -61,6 +68,34 @@ def _library():
     lib.m2s_build_forest_from_weights.argtypes = [_POINTER, _SIZE, ct.c_double, _POINTER, _POINTER, ct.c_int]
     lib.m2s_build_forest_from_weights.restype = ct.c_int
     return lib
+
+
+def alp_stateful_encode_chunks(values, chunk_size=1024, *, reuse=True):
+    """Encode one column as uint32-length-prefixed, independently decodable ALP payloads."""
+    values = as_float64(values)
+    if values.ndim != 1 or not 1 <= index(chunk_size) <= 1024:
+        raise ValueError("expected one column and an ALP chunk size in 1..1024")
+    lib = _library()
+    encode = lib.m2s_alp_stateful_encode_chunks if reuse else lib.m2s_alp_independent_encode_chunks
+    output, length = _POINTER(), _SIZE()
+    _check_native(encode(values.ctypes.data, values.size, chunk_size,
+                         ct.byref(output), ct.byref(length)), "ALP chunk encode")
+    try:
+        return ct.string_at(output, length.value) if length.value else b""
+    finally:
+        lib.m2s_free(output)
+
+
+def alp_stateful_decode_chunks(payload, rows, chunk_size=1024):
+    """Decode a complete stream or a single length-prefixed chunk."""
+    if index(rows) < 0 or not 1 <= index(chunk_size) <= 1024:
+        raise ValueError("invalid ALP row count or chunk size")
+    source = np.frombuffer(payload, dtype=np.uint8)
+    out = np.empty(rows, dtype=np.float64)
+    _check_native(_library().m2s_alp_stateful_decode_chunks(
+        source.ctypes.data, source.size, out.ctypes.data, rows, chunk_size,
+    ), "ALP chunk decode")
+    return out
 
 
 def extract_chunk_features_native(chunk):
@@ -262,7 +297,7 @@ class _EngineConfig(ct.Structure):
     _fields_ = [("cols", _SIZE), ("bandwidth", ct.c_double), ("threshold", ct.c_double),
                 ("delta", ct.c_double)] + [(name, ct.c_int) for name in (
                     "depth", "fixed_tag", "mv", "fallback", "routing", "static_graph",
-                    "path_a_only", "const_rle", "e2e", "mode", "cache", "mv_bypass",
+                    "path_a_only", "const_rle", "e2e", "mode", "cache", "mv_bypass", "zone_map", "reuse_forest",
                 )]
 
 
@@ -291,9 +326,9 @@ def _engine_library():
         encode.argtypes = [_POINTER, _POINTER, _SIZE, ct.POINTER(_POINTER),
                            ct.POINTER(_SIZE), ct.POINTER(_EngineStats)]
         encode.restype = ct.c_int
-    lib.m2s_decode_chunk_native.argtypes = [_POINTER, _SIZE, _SIZE, _SIZE, _POINTER]
+    lib.m2s_decode_chunk_native.argtypes = [_POINTER, _SIZE, _SIZE, _SIZE, _POINTER, ct.c_int]
     lib.m2s_decode_column_native.argtypes = [
-        _POINTER, _SIZE, _SIZE, _SIZE, _SIZE, _POINTER, ct.POINTER(_SIZE), ct.POINTER(_SIZE),
+        _POINTER, _SIZE, _SIZE, _SIZE, _SIZE, _POINTER, ct.POINTER(_SIZE), ct.POINTER(_SIZE), ct.c_int,
     ]
     lib.m2s_decode_root_v4.argtypes = [ct.c_uint, ct.c_uint, _POINTER, _SIZE, _POINTER, _SIZE]
     return lib
@@ -334,23 +369,23 @@ class NativeChunkEngine:
         return ct.string_at(output, length.value), self._stats
 
 
-def decode_chunk_native(frame, rows, columns):
+def decode_chunk_native(frame, rows, columns, *, zone_map=False):
     source = np.frombuffer(frame, dtype=np.uint8)
     output = np.empty((rows, columns), dtype=np.float64)
     if _engine_library().m2s_decode_chunk_native(
-        source.ctypes.data, source.size, columns, rows, output.ctypes.data,
+        source.ctypes.data, source.size, columns, rows, output.ctypes.data, zone_map,
     ):
         raise ValueError("invalid M2S v4 chunk or residual reference")
     return output
 
 
-def decode_column_native(frame, rows, columns, column):
+def decode_column_native(frame, rows, columns, column, *, zone_map=False):
     source = np.frombuffer(frame, dtype=np.uint8)
     output = np.empty(rows, dtype=np.float64)
     decoded, read = _SIZE(), _SIZE()
     if _engine_library().m2s_decode_column_native(
         source.ctypes.data, source.size, columns, rows, column, output.ctypes.data,
-        ct.byref(decoded), ct.byref(read),
+        ct.byref(decoded), ct.byref(read), zone_map,
     ):
         raise ValueError("invalid M2S v4 column or residual reference")
     return output, decoded.value, read.value
@@ -366,8 +401,14 @@ def decode_root_v4(tag, flags, payload, rows):
 class QueryStats(ct.Structure):
     """Native wall time, TSC ticks, and logical input reads for one operation."""
 
+    @property
+    def tsc_ticks(self):
+        return self.cycles
+
     _fields_ = [("wall_s", ct.c_double)] + [(name, ct.c_uint64) for name in (
         "cycles", "bytes_read", "cols_decoded", "chunks_skipped", "rows_matched",
+        "chunks_pruned_zonemap", "chunks_skipped_target", "pread_bytes", "pread_calls",
+        "cache_resident_pages", "cache_total_pages",
     )]
 
 
@@ -394,6 +435,13 @@ def _query_library():
         for name, signature in signatures.items():
             function = getattr(lib, f"m2s_{prefix}_{name}")
             function.argtypes = [_POINTER, *signature, _POINTER, ct.POINTER(QueryStats)]
+            function.restype = ct.c_int
+    for prefix in ("file_query", "raw_file_query"):
+        for name in ("scan_cols", "filter_sum"):
+            function = getattr(lib, f"m2s_{prefix}_{name}")
+            signature = signatures[name][:2] if name == "scan_cols" else signatures[name]
+            function.argtypes = [ct.c_char_p, _SIZE, _SIZE, _SIZE, ct.c_int,
+                                 *signature, _POINTER, ct.POINTER(QueryStats)]
             function.restype = ct.c_int
     lib.m2s_encode_parallel.argtypes = [
         ct.POINTER(_EngineConfig), _POINTER, _SIZE, _SIZE, ct.c_int,
@@ -435,7 +483,7 @@ def _indices(values, limit):
 
 
 class NativeQueryStream:
-    """Reusable index over immutable M2S v4 bytes.
+    """Reusable index over immutable M2S v4 or v5 bytes.
 
     Methods return (value, QueryStats). Scans return (columns, rows) in C order.
     Full parallel decode returns (rows, columns) in C order. Sums reduce
@@ -531,6 +579,38 @@ class NativeQueryStream:
                           _thread_count(threads), symbol="m2s_sum_parallel")
 
 
+class NativeFileQueryStream:
+    """Selective pread queries over an M2S file or chunked raw columnar file."""
+
+    def __init__(self, path, rows, cols, *, raw=False, chunk_size=1024):
+        self.path = os.fsencode(path)
+        self.rows, self.cols, self.chunk_size = index(rows), index(cols), index(chunk_size)
+        if min(self.rows, self.cols) < 0 or self.chunk_size <= 0:
+            raise ValueError("invalid file query shape or chunk size")
+        self._prefix = "raw_file_query" if raw else "file_query"
+
+    def _call(self, operation, shape, drop_page_cache, *args):
+        output = np.empty(shape, dtype=np.float64)
+        stats = QueryStats()
+        fn = getattr(_query_library(), f"m2s_{self._prefix}_{operation}")
+        _check_native(fn(self.path, self.rows, self.cols, self.chunk_size, bool(drop_page_cache),
+                         *args, output.ctypes.data, ct.byref(stats)), f"file {operation}")
+        return output, stats
+
+    def scan_cols(self, columns, *, drop_page_cache=False):
+        selected = _indices(columns, self.cols)
+        return self._call("scan_cols", (selected.size, self.rows), drop_page_cache,
+                          selected.ctypes.data, selected.size)
+
+    def filter_sum(self, filter_col, target_col, threshold, op=0, *, drop_page_cache=False):
+        cols = _indices([filter_col, target_col], self.cols)
+        op = index(op)
+        if not 0 <= op <= 3:
+            raise ValueError("filter opcode must be between 0 and 3")
+        out, stats = self._call("filter_sum", (), drop_page_cache, int(cols[0]), int(cols[1]), threshold, op)
+        return out.item(), stats
+
+
 class NativeRawColumns(NativeQueryStream):
     """Pack a matrix as consecutive chunks, each stored in column order."""
 
@@ -567,7 +647,7 @@ class NativeRawColumns(NativeQueryStream):
 
 
 def encode_parallel(values, compressor, threads=1):
-    """Encode row-major input using independent native engines on contiguous chunk ranges."""
+    """Encode row-major input in contiguous worker ranges, warm-started from chunk zero."""
     values = as_float64(values)
     if values.ndim != 2:
         raise ValueError("M2S expects a rows-by-channels matrix")

@@ -161,46 +161,86 @@ struct DirectoryEntry {
 };
 static_assert(sizeof(DirectoryEntry) == 16 && offsetof(DirectoryEntry, offset) == 8);
 
+struct ZoneEntry { float min_lo, max_hi; };
+static_assert(sizeof(ZoneEntry) == 8);
+
+inline size_t directory_size(size_t cols, bool zone_map) {
+    return cols * (sizeof(DirectoryEntry) + (zone_map ? sizeof(ZoneEntry) : 0));
+}
+
+inline ZoneEntry make_zone(const U* words, size_t rows) {
+    double min = INFINITY, max = -INFINITY;
+    bool finite = false, negative_inf = false, positive_inf = false;
+    for (size_t r = 0; r < rows; ++r) {
+        const double v = value(words[r]);
+        if (std::isnan(v)) return {NAN, NAN};
+        if (std::isfinite(v)) {
+            min = std::min(min, v);
+            max = std::max(max, v);
+            finite = true;
+        } else {
+            negative_inf |= v < 0;
+            positive_inf |= v > 0;
+        }
+    }
+    if (!finite) return {NAN, NAN};
+    // Infinities satisfy ordered predicates and must also be enclosed.
+    if (negative_inf) min = -INFINITY;
+    if (positive_inf) max = INFINITY;
+    float lo = float(min), hi = float(max);
+    if (double(lo) > min) lo = std::nextafterf(lo, -INFINITY);
+    if (double(hi) < max) hi = std::nextafterf(hi, INFINITY);
+    return {lo, hi};
+}
+
+inline DirectoryEntry validate_entry(DirectoryEntry entry, size_t cols, size_t payload_bytes) {
+    require(!entry.reserved && entry.offset <= payload_bytes && entry.length <= payload_bytes - entry.offset);
+    if (entry.parent == -1)
+        require(entry.tag <= 12 && (entry.flags == 0 || (entry.flags == 1 && is_lz4(entry.tag))));
+    else
+        require(entry.parent >= 0 && size_t(entry.parent) < cols && !entry.flags &&
+                (entry.tag == 1 || entry.tag == 2));
+    return entry;
+}
+
+inline void decode_entry(DirectoryEntry entry, const uint8_t* input, const U* anchor,
+                         U* out, size_t rows, std::vector<uint8_t>& scratch) {
+    if (entry.parent == -1) return decode_root(entry.tag, entry.flags, input, entry.length, out, rows, scratch);
+    BitReader in(input, entry.length);
+    if (entry.tag == 1) mv_a_decode(in, anchor, out, rows);
+    else mv_b_decode(in, anchor, out, rows);
+    in.finish();
+}
+
 struct ChunkFrame {
     const uint8_t* data;
     size_t cols, rows, payload_start, payload_bytes;
 
-    ChunkFrame(const uint8_t* data, size_t size, size_t cols)
+    ChunkFrame(const uint8_t* data, size_t size, size_t cols, bool zone_map = false)
         : data(data), cols(cols) {
-        require(size >= 8 && cols < (1u << 31) && cols <= (size - 8) / sizeof(DirectoryEntry));
+        require(size >= 8 && cols < (1u << 31) && directory_size(cols, zone_map) <= size - 8);
         uint32_t header[2];
         std::memcpy(header, data, sizeof(header));
         rows = header[0];
         payload_bytes = header[1];
-        payload_start = 8 + cols * sizeof(DirectoryEntry);
+        payload_start = 8 + directory_size(cols, zone_map);
         require(rows && payload_bytes == size - payload_start);
     }
     DirectoryEntry entry(size_t j) const {
         require(j < cols);
         DirectoryEntry entry;
         std::memcpy(&entry, data + 8 + j * sizeof(entry), sizeof(entry));
-        require(!entry.reserved && entry.offset <= payload_bytes && entry.length <= payload_bytes - entry.offset);
-        if (entry.parent == -1)
-            require(entry.tag <= 12 && (entry.flags == 0 || (entry.flags == 1 && is_lz4(entry.tag))));
-        else
-            require(entry.parent >= 0 && size_t(entry.parent) < cols && !entry.flags &&
-                    (entry.tag == 1 || entry.tag == 2));
-        return entry;
+        return validate_entry(entry, cols, payload_bytes);
     }
     void decode(DirectoryEntry entry, const U* anchor, U* out, std::vector<uint8_t>& scratch) const {
-        const uint8_t* input = data + payload_start + entry.offset;
-        if (entry.parent == -1) return decode_root(entry.tag, entry.flags, input, entry.length, out, rows, scratch);
-        BitReader in(input, entry.length);
-        if (entry.tag == 1) mv_a_decode(in, anchor, out, rows);
-        else mv_b_decode(in, anchor, out, rows);
-        in.finish();
+        decode_entry(entry, data + payload_start + entry.offset, anchor, out, rows, scratch);
     }
 };
 
 struct EngineConfig {
     size_t cols;
     double bandwidth, threshold, delta;
-    int depth, fixed_tag, mv, fallback, routing, static_graph, path_a_only, const_rle, e2e, mode, cache, mv_bypass;
+    int depth, fixed_tag, mv, fallback, routing, static_graph, path_a_only, const_rle, e2e, mode, cache, mv_bypass, zone_map, reuse_forest;
 };
 struct EngineStats {
     double sketch_s, mv_s, route_s, encode_s, mv_edge_activation_ratio;
@@ -271,6 +311,8 @@ struct NativeChunkEngine {
     NativeRouter router;
     EngineStats stats{};
     ChunkModeCost mv_mode, bypass_mode;
+    ChunkModeCost::Features graph_mean{};
+    size_t last_graph_chunk = 0;
     std::vector<U> transposed;
     std::vector<double> features;
     std::vector<int32_t> parents, previous;
@@ -299,15 +341,25 @@ struct NativeChunkEngine {
     void reset() {
         mv_mode = bypass_mode = {};
         previous.clear();
+        last_graph_chunk = 0;
         stats = {};
         router = NativeRouter(router.bandwidth, config.e2e, config.mode, config.cache);
         router.reset(config.cols);
     }
-    void encode(const double* input, size_t rows) {
+    void inherit(const NativeChunkEngine& warm) {
+        router = warm.router;
+        previous = warm.previous;
+        graph_mean = warm.graph_mean;
+        last_graph_chunk = warm.last_graph_chunk;
+        mv_mode = warm.mv_mode;
+        bypass_mode = warm.bypass_mode;
+    }
+    void encode(const double* input, size_t rows, size_t chunk_index = 0) {
         size_t cols = config.cols;
         require(rows && rows <= UINT32_MAX && (!cols || rows <= SIZE_MAX / 8 / cols));
         stats = {};
         ++router.chunk;
+        if (!chunk_index) chunk_index = router.chunk;
         auto start = Clock::now();
         transposed.resize(cols * rows);
         transpose_words(reinterpret_cast<const U*>(input), transposed.data(), rows, cols);
@@ -321,20 +373,28 @@ struct NativeChunkEngine {
         start = Clock::now();
         parents.assign(cols, -1);
         ChunkModeCost::Features mean{};
-        if (gated) {
+        const bool reuse_forest = config.reuse_forest && config.mv && cols >= 32 && !frozen;
+        if (gated || reuse_forest) {
             for (size_t k = 0; k < mean.size(); ++k) {
                 for (size_t j = 0; j < cols; ++j) mean[k] += features[k * cols + j];
                 mean[k] /= cols;
             }
-            stats.mv_bypassed = should_bypass(mean);
+            if (gated) stats.mv_bypassed = should_bypass(mean);
         }
         const bool zstd_residual = !router.e2e || router.bandwidth <= 50.;
         if (!stats.mv_bypassed && frozen) parents = previous;
         else if (config.mv && !stats.mv_bypassed) {
             auto graph_start = Clock::now();
+            double drift = 0;
+            if (reuse_forest)
+                for (size_t k = 0; k < mean.size(); ++k) drift += std::abs(mean[k] - graph_mean[k]);
+            const bool verify = reuse_forest && last_graph_chunk && last_graph_chunk + 1 == chunk_index &&
+                                chunk_index % 8 != 1 && drift < .12;
             build_corr_forest(input, rows, cols, config.threshold, config.delta, config.fallback,
                               previous.empty() ? nullptr : previous.data(), features.data(), parents.data(),
-                              config.depth, zstd_residual);
+                              config.depth, zstd_residual, verify);
+            graph_mean = mean;
+            last_graph_chunk = chunk_index;
             stats.graph_s = elapsed(graph_start);
         }
         ResidualTiming timing;
@@ -345,7 +405,7 @@ struct NativeChunkEngine {
         stats.mv_s = elapsed(start);
 
         start = Clock::now();
-        size_t payload_start = 8 + cols * sizeof(DirectoryEntry);
+        size_t payload_start = 8 + directory_size(cols, config.zone_map);
         frame.resize(payload_start);
         stats.encode_s += elapsed(start);
         size_t edges = 0;
@@ -405,6 +465,11 @@ struct NativeChunkEngine {
                 }
             }
             start = Clock::now();
+            if (config.zone_map) {
+                ZoneEntry zone = make_zone(words, rows);
+                auto* dest = frame.data() + 8 + cols * sizeof(DirectoryEntry) + j * sizeof(zone);
+                std::memcpy(dest, &zone, sizeof(zone));
+            }
             size_t offset = frame.size() - payload_start;
             require(out.data.size() <= UINT32_MAX - offset);
             DirectoryEntry entry{tag, flags, 0, parent, uint32_t(offset), uint32_t(out.data.size())};

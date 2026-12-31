@@ -23,7 +23,7 @@ inline bool decimal_candidate(U raw) {
 
 // Keep the upstream sampler's magic-number rounding away from the int64 limit.
 // Its checked conversion can otherwise accept the last double below 2^63.
-    // Testing net powers with a small margin also covers rounding from a factor.
+// Testing net powers with a small margin also covers rounding from a factor.
 inline double sample_value(U raw) {
     const U magnitude_bits = raw & ~sign_bit;
     if (!decimal_candidate(raw)) return 0.;
@@ -37,32 +37,35 @@ inline double sample_value(U raw) {
     return value(raw);
 }
 
-inline bool encode_decimal(BitWriter& out, const U* input, size_t count, State& state) {
+inline bool encode_decimal(BitWriter& out, const U* input, size_t count, State& state,
+                           bool reuse_pair = false, bool limit_exceptions = false) {
     alignas(32) double values[vector_size];
     const U padding = input[count - 1];
-    if (state.k_combinations > 1) {
-        for (size_t i = 0; i < vector_size; i += sample_stride) {
-            values[i] = sample_value(i < count ? input[i] : padding);
+    if (!reuse_pair) {
+        if (state.k_combinations > 1) {
+            for (size_t i = 0; i < vector_size; i += sample_stride) {
+                values[i] = sample_value(i < count ? input[i] : padding);
+            }
+            Decimal::find_best_exponent_factor_from_combinations(
+                state.best_k_combinations, state.k_combinations, values, vector_size, state.fac, state.exp);
+        } else {
+            state.exp = state.best_k_combinations.front().first;
+            state.fac = state.best_k_combinations.front().second;
         }
-        Decimal::find_best_exponent_factor_from_combinations(
-            state.best_k_combinations, state.k_combinations, values, vector_size, state.fac, state.exp);
-    } else {
-        state.exp = state.best_k_combinations.front().first;
-        state.fac = state.best_k_combinations.front().second;
-    }
-    // High common exponents can win upstream ties; ensure the NET scaled value
-    // |v| * 10^e * 10^-f fits safely inside fast_double_round's 2^51 exact range.
-    double magnitudes[alp::config::SAMPLES_PER_VECTOR];
-    for (size_t i = 0; i < alp::config::SAMPLES_PER_VECTOR; ++i) {
-        const U raw = input[std::min(i * sample_stride, count - 1)] & ~sign_bit;
-        magnitudes[i] = raw < infinity ? value(raw) : 0.;
-    }
-    auto* median = magnitudes + alp::config::SAMPLES_PER_VECTOR / 2;
-    std::nth_element(magnitudes, median, std::end(magnitudes));
-    while (state.exp > state.fac &&
-           (*median * alp::Constants<double>::EXP_ARR[state.exp] *
-            alp::Constants<double>::FRAC_ARR[state.fac]) > 0x1p51) {
-        --state.exp;
+        // High common exponents can win upstream ties; ensure the NET scaled value
+        // |v| * 10^e * 10^-f fits safely inside fast_double_round's 2^51 exact range.
+        double magnitudes[alp::config::SAMPLES_PER_VECTOR];
+        for (size_t i = 0; i < alp::config::SAMPLES_PER_VECTOR; ++i) {
+            const U raw = input[std::min(i * sample_stride, count - 1)] & ~sign_bit;
+            magnitudes[i] = raw < infinity ? value(raw) : 0.;
+        }
+        auto* median = magnitudes + alp::config::SAMPLES_PER_VECTOR / 2;
+        std::nth_element(magnitudes, median, std::end(magnitudes));
+        while (state.exp > state.fac &&
+               (*median * alp::Constants<double>::EXP_ARR[state.exp] *
+                alp::Constants<double>::FRAC_ARR[state.fac]) > 0x1p51) {
+            --state.exp;
+        }
     }
     // Check net-scaled magnitude |v| * 10^e * 10^-f <= 2^51 (and intermediate finite)
     const double exp_scale = alp::Constants<double>::EXP_ARR[state.exp];
@@ -104,6 +107,7 @@ inline bool encode_decimal(BitWriter& out, const U* input, size_t count, State& 
         b += extra <= upstream;
     }
 
+    if (limit_exceptions && total * 100 > count * 15) return false;
     Decimal::analyze_ffor(integers, state.bit_width, &state.for_base);
     const size_t packed_size = state.bit_width * vector_size / 8;
     if (packed_size + 14 + total * 10 >= count * sizeof(U)) return false;
@@ -198,6 +202,48 @@ inline void encode(BitWriter& out, const U* input, size_t n) {
         n -= offset;
     }
     if (n) out.put_bytes(input, n * sizeof(U));
+}
+
+inline void encode_chunks(BitWriter& out, const U* input, size_t rows, size_t chunk_rows, bool reuse) {
+    require(chunk_rows && chunk_rows <= vector_size);
+    State decimal;
+    bool have_pair = false;
+    for (size_t chunk = 0; rows; ++chunk) {
+        const size_t count = std::min(rows, chunk_rows);
+        BitWriter payload;
+        if (!reuse || count < alp::config::SAMPLES_PER_VECTOR) {
+            encode(payload, input, count);
+        } else {
+            if (chunk % 100 == 0) have_pair = false;
+            bool encoded = have_pair && encode_decimal(payload, input, count, decimal, true, true);
+            if (!encoded) {
+                double clean[vector_size], sample[alp::config::SAMPLES_PER_VECTOR];
+                for (size_t i = 0; i < vector_size; i += sample_stride)
+                    clean[i] = sample_value(input[std::min(i, count - 1)]);
+                decimal = State{};
+                Decimal::init(clean, 0, vector_size, sample, decimal);
+                encoded = decimal.scheme == alp::Scheme::ALP &&
+                          encode_decimal(payload, input, count, decimal, false, true);
+                have_pair = encoded;
+            }
+            if (!encoded) {
+                State rd;
+                if (count * sizeof(U) > 49 * vector_size / 8) {
+                    double sample[alp::config::SAMPLES_PER_VECTOR];
+                    RD::init(reinterpret_cast<const double*>(input), 0, count, sample, rd);
+                    encoded = encode_rd(payload, input, count, rd);
+                }
+                if (!encoded) {
+                    payload.put(Raw, 8);
+                    payload.put_bytes(input, count * sizeof(U));
+                }
+            }
+        }
+        out.put(payload.data.size(), 32);
+        out.put_bytes(payload.data.data(), payload.data.size());
+        input += count;
+        rows -= count;
+    }
 }
 
 inline void read_positions(BitReader& in, uint16_t* positions, size_t count) {
