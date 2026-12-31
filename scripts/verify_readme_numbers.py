@@ -2,6 +2,8 @@
 """Check or refresh the CSV-derived publication results in both project docs."""
 
 import argparse
+import json
+from hashlib import sha256
 from pathlib import Path
 import re
 
@@ -18,6 +20,8 @@ PUBLISHED_CSVS = {
     "multicore_scaling_summary", "precision_sensitivity_summary", "queries_q1_q7_summary",
     "query_memory_summary", "sprint_batch_1", "sprint_batch_2", "storage_query_tradeoff_summary",
     "tree_depth_summary", "univariate_sanity_summary",
+    "file_formats_summary", "file_formats_method_summary", "causal_ablations_summary",
+    "storage_query_random_q5", "storage_query_trials",
 }
 BEGIN = "<!-- wave3-results:start -->"
 END = "<!-- wave3-results:end -->"
@@ -47,12 +51,20 @@ def read_results():
         if frame.empty:
             raise ValueError(f"{path.name} is empty")
         for flag in ("verified", "lossless", "verified_bit_exact", "verified_numeric_exact"):
-            if flag in frame and not frame[flag].astype(str).isin(("True", "N/A")).all():
+            if flag not in frame:
+                continue
+            eligible = frame
+            if path.stem == "storage_query_tradeoff_summary" and flag == "verified":
+                eligible = frame[~frame.regime.isin(("Bandwidth model", "Crossover"))]
+            if not eligible[flag].astype(str).isin(("True", "N/A")).all():
                 raise ValueError(f"{path.name} contains failed {flag} rows")
         cr = next((field for field in ("compression_ratio", "CR", "cr") if field in frame), None)
         size = next((field for field in ("compressed_bytes", "stored_bytes") if field in frame), None)
-        if cr and size and not np.allclose(frame.raw_bytes / frame[size], frame[cr], rtol=1e-9):
-            raise ValueError(f"{path.name} contains inconsistent compression ratios")
+        if cr and size and "raw_bytes" in frame:
+            measured = frame.loc[frame[cr].ne("") & frame[size].ne("") & frame.raw_bytes.ne("")]
+            if not np.allclose(measured.raw_bytes.astype(float) / measured[size].astype(float),
+                               measured[cr].astype(float), rtol=1e-9):
+                raise ValueError(f"{path.name} contains inconsistent compression ratios")
         frames[path.stem] = frame
     if missing := PUBLISHED_CSVS - frames.keys():
         raise ValueError(f"Missing published CSVs: {', '.join(sorted(missing))}")
@@ -63,14 +75,15 @@ def benchmark_tables(csv):
     benchmark = csv["benchmark_summary"]
     trials = csv["benchmark_trials"]
     native = benchmark[benchmark.method == "M2S-CR"]
-    if native.dataset.nunique() != 15 or not trials.groupby(["dataset", "method"]).trial.apply(
+    if native.dataset.nunique() != 18 or not trials.groupby(["dataset", "method"]).trial.apply(
         lambda values: sorted(values) == [1, 2, 3, 4, 5]
     ).all():
-        raise ValueError("Incomplete 15-dataset, five-trial benchmark")
-    canonical = benchmark.set_index(["dataset", "method"])
+        raise ValueError("Incomplete 18-dataset, five-trial benchmark")
+    ablations = csv["ablation_summary"]
+    canonical = pd.concat([benchmark, ablations[~ablations.method.isin(("Static-CrossColumn-ALP", "M2S-Full-CR"))]]).set_index(["dataset", "method"])
     for key, group in trials.groupby(["dataset", "method"]):
         if key not in canonical.index:
-            continue  # Most ablations are published in their own summary.
+            raise ValueError(f"Missing summary for {key}")
         row = canonical.loc[key]
         encode_iqr = np.percentile(group["Encode MB/s"], 75) - np.percentile(group["Encode MB/s"], 25)
         decode_iqr = np.percentile(group["Decode MB/s"], 75) - np.percentile(group["Decode MB/s"], 25)
@@ -93,15 +106,16 @@ def benchmark_tables(csv):
     lines = [
         "### Main benchmark",
         "",
-        "The [benchmark report](results/report.md) covers 15 datasets, with one warm-up and five "
-        "timed repetitions per method in randomized order (seed 42). It publishes the raw trials, "
-        "median encode and decode throughput, IQR and encode P95 for each dataset and method. "
+        f"The [benchmark report](results/report.md) covers 18 uncapped datasets ({native.raw_bytes.sum() / 1e6:.2f} MB), with one warm-up and five "
+        "timed repetitions per method in randomized order (seed 42). "
+        "Static E2E takes the median of encode plus transmission time paired within each trial. "
+        "The raw trials support per-dataset median throughput, IQR and encode P95. "
         "Macro metrics weight datasets equally. Pooled CR divides total raw bytes by total compressed "
         "bytes. Pooled encode divides total raw bytes by summed dataset median encode times.",
         "",
         f"M2S-CR achieved **{macro:.4f}× Macro CR**, **{pool:.4f}× Pooled CR**, **{bpv:.4f} mean bpv**, "
         f"**{encode:.2f} MB/s equal-weight encode**, **{pool_speed:.2f} MB/s pooled encode**, "
-        f"and **{decode:.2f} MB/s equal-weight decode**. Native routing took "
+        f"**{decode:.2f} MB/s equal-weight decode** and **{speed(native, 'Decode MB/s'):.2f} MB/s pooled decode**. Native routing took "
         f"**{route:.3f} μs/routed-column** across univariate codec routes, excluding MV and "
         f"Constant/RLE frames. Traffic encoded at **{traffic['Encode MB/s']:.2f} MB/s** with graph "
         f"construction at **{traffic.graph_s / traffic.encode_wall_s:.2%}** of median encode time.",
@@ -116,7 +130,7 @@ def benchmark_tables(csv):
     candidates = pd.concat([benchmark, csv["ablation_summary"].query("method == 'M2S-Uni-Router'")])
     rankings = []
     for rate in (1, 10, 100):
-        latency = candidates.encode_wall_s + candidates.compressed_bytes / (125000 * rate)
+        latency = candidates[f"e2e_{rate}mbps_s"]
         best = (latency / latency.groupby(candidates.dataset).transform("min")).groupby(
             candidates.method).mean().sort_values()
         rankings.append((f"{rate} Mbps", best.index[0], f"{best.iloc[0]:.3f}×"))
@@ -124,12 +138,12 @@ def benchmark_tables(csv):
               table(("Dataset", "M2S-CR", "ALP CR", "Zstd CR"), [
         (name, *(f"{v:.4f}" for v in benchmark[benchmark.dataset == name].set_index("method")
                  .loc[["M2S-CR", "alp", "zstd"], "compression_ratio"]))
-        for name in ("JenaClimate", "Traffic", "ElectricityLD")
+        for name in ("JenaClimate", "Traffic", "ElectricityLD", "UCIHydraulic", "UCIGasDrift", "UCIHARInertial")
     ]), ""]
     sprint = csv["sprint_batch_2"].query("method == 'M2S-ColumnCache (M2S-CR)'")
     edges, negative = sprint.mv_edges.sum(), sprint.negative_mv_edges.sum()
     lines += [f"The [Sprint diagnostic](results/sprint_batch_2.md) found {negative:,} negative-gain "
-              f"MV edges out of {edges:,} ({negative / edges:.2%}) against the univariate oracle.", ""]
+              f"MV edges out of {edges:,} ({negative / edges:.2%}) against the native v4 oracle, wasting {sprint.negative_mv_wasted_bytes.sum():,} bytes.", ""]
     return lines, route, pool_speed
 
 
@@ -138,6 +152,7 @@ def granularity_tables(csv):
     lodo = groups[groups.section == "Group-LODO"]
     ref = lodo[lodo.method == "M2S-CR"].set_index("dataset").CR
     lines = ["### Group holdout and granularity", "",
+             "Group-LODO holds out one of 12 real-world source families or SyntheticDrift. The two air-quality sources are grouped separately as chemical sensors and urban monitoring. The chunk sweep and native-bulk runs use all 18 uncapped inputs.", "",
              table(("Group-LODO method", "Macro CR", "Pooled CR", "Overall firsts", "Wins vs M2S-CR"), [
         (name, f"{group.CR.mean():.4f}", f"{pooled(group):.4f}",
          sum(group.CR == group.dataset.map(lodo.groupby("dataset").CR.max())),
@@ -194,9 +209,11 @@ def query_tables(csv):
     ]), "", "Ranges cover all applicable datasets, variants and selectivities. See the "
              "[query report](results/queries_and_multicore_report.md) for per-dataset results.", ""]
     filtered = queries[(queries["format"] == "M2S-Star") & (queries["query"] == "Q5-FilterSUM")]
-    skips = 100 * filtered.chunks_skipped / np.ceil(filtered.rows_queried / 1024)
-    lines += [f"Q5 skipped target-column decode on {min(skips):.1f}–{max(skips):.1f}% of chunks "
-              "after reading the predicate with `M2S\\x04`. With `M2S\\x05`, a conservative min/max "
+    skips = 100 * filtered.chunks_target_payload_actually_avoided.astype(float) / np.ceil(filtered.rows_queried / 1024)
+    ancestor = filtered.chunks_target_already_decoded_as_ancestor.astype(float).sum()
+    lines += [f"Q5 avoided reading the target payload on {min(skips):.1f}–{max(skips):.1f}% of chunks "
+              f"after reading the predicate with `M2S\\x04`. The predicate decoded the target as an ancestor in "
+              f"{ancestor:.0f} Star chunks. With `M2S\\x05`, a conservative min/max "
               "Zone-Map (8 B/column per chunk) can prune whole chunks before payload reads.", ""]
     scaling = csv["multicore_scaling_summary"]
     if set(scaling.chunk_size) != {1024}:
@@ -229,22 +246,38 @@ def query_tables(csv):
 
 def storage_tables(csv):
     storage = csv["storage_query_tradeoff_summary"]
-    cross = storage[(storage.regime == "Crossover") & (storage["format"] == "M2S-Star")
-                    & (storage.threads == 16) & storage.dataset.isin(("JenaClimate", "Traffic"))]
+    cross = storage[storage.regime.eq("Crossover") & storage.threads.isin((1, 16))
+                    & storage.dataset.isin(("JenaClimate", "Traffic"))]
+    pairs = []
+    for r in cross.itertuples():
+        if "M2S-Star" not in (r.format, r.competitor):
+            continue
+        opponent = r.competitor if r.format == "M2S-Star" else r.format
+        if opponent in ("ALP", "Uncompressed-Columnar"):
+            opposite = {"all": "none", "none": "all", "below": "above", "above": "below", "tie": "tie"}
+            direction = r.format_faster if r.format == "M2S-Star" else opposite[r.format_faster]
+            crossing = f"{float(r.crossover_MB_s):.4f}" if r.crossover_MB_s != "" else "—"
+            pairs.append((r.dataset, int(r.threads), opponent, crossing, direction))
     cold = storage[(storage.regime == "Cold pread") & (storage["query"] == "Q5 Filter-SUM")]
     zm = cold[cold["format"] == "M2S-Star-ZM"]
-    return ["### Storage and cold reads", "", table(("Dataset", "Competitor", "B* (MB/s)", "Star faster"), [
-        (r.dataset, r.competitor, f"{float(r.crossover_MB_s):.4f}", r.star_faster)
-        for r in cross.itertuples() if r.competitor in ("ALP", "Uncompressed-Columnar")
-    ]), "", table(("Cold Q5 format · P50/P95 ms", *cold.dataset.unique()), [
-        (name, *(f"{r.p50_ms:.3f} / {r.p95_ms:.3f}"
+    envelope = storage[storage.global_best.astype(str).eq("True") & storage.threads.eq(16)
+                       & storage.dataset.isin(("JenaClimate", "Traffic"))]
+    frontier = envelope[envelope.bandwidth_MB_s.astype(float).isin((100, 1000, 50000))]
+    return ["### Storage and cold reads", "",
+            table(("Dataset", "Threads", "Competitor", "B* (MB/s)", "Star faster"), sorted(pairs)), "",
+            table(("Dataset · 16T", "100 MB/s", "1 GB/s", "50 GB/s"), [
+                (name, *(group.set_index(group.bandwidth_MB_s.astype(float)).loc[rate, "format"]
+                         for rate in (100, 1000, 50000))) for name, group in frontier.groupby("dataset")
+            ]), "",
+            table(("Cold Q5 format · P50/P95 ms", *cold.dataset.unique()), [
+        (name, *(f"{float(r.p50_ms):.3f} / {float(r.p95_ms):.3f}"
                  for r in g.set_index("dataset").loc[cold.dataset.unique()].itertuples()))
         for name, g in cold.groupby("format")
-    ]), "", f"Zone-Map storage overhead was {zm.zone_overhead_pct.min():.2f}–"
-            f"{zm.zone_overhead_pct.max():.2f}%. The [storage report](results/storage_query_tradeoff_report.md) "
-            "documents cache residency checks and the serialized pread-byte plus decode-CPU bandwidth "
-            "model. [Figure 10](results/figures/fig10_storage_query_pareto.png) shows the crossover curves, "
-            "cold reads and engineering gains.", ""]
+    ]), "", f"Zone-Map storage overhead was {zm.zone_overhead_pct.astype(float).min():.2f}–"
+            f"{zm.zone_overhead_pct.astype(float).max():.2f}%. The [storage report](results/storage_query_tradeoff_report.md) "
+            "documents 20 seeded predicates per dataset, cache residency checks and the serialized pread-byte plus decode-CPU bandwidth "
+            "model. [Figure 10](results/figures/fig10_storage_query_pareto.png) shows the global latency envelope and 1T/16T crossover markers, "
+            "cold reads and same-input ablations.", ""]
 
 
 def dynamic_tables(csv):
@@ -290,6 +323,184 @@ def precision_tables(csv):
             f"{beta.loc['zstd', 'compression_ratio']:.4f}×.", ""]
 
 
+def verify_evidence(csv):
+    manifest = json.loads((ROOT / "configs/dataset_manifest.json").read_text())
+    sizes = {name: row["raw_bytes"] for name, row in manifest["main"].items()}
+    main = pd.concat([csv["benchmark_summary"],
+                      csv["ablation_summary"].query("method != 'Static-CrossColumn-ALP'")])
+    formats = csv["file_formats_summary"]
+    sprint = csv["sprint_batch_1"]
+    for frame in (main, formats, sprint):
+        for name, group in frame.groupby("method"):
+            if len(group) != 18 or group.set_index("dataset").raw_bytes.to_dict() != sizes:
+                raise ValueError(f"incomplete uncapped dataset coverage for {name}")
+    granularity = csv["group_lodo_granularity_summary"]
+    for (section, method, chunk), group in granularity[granularity.section.ne("Hygiene")].groupby(
+        ["section", "method", "chunk_size"], dropna=False
+    ):
+        if len(group) != 18 or group.set_index("dataset").raw_bytes.to_dict() != sizes:
+            raise ValueError(f"incomplete {section} coverage for {method}/{chunk}")
+    if formats.method.nunique() != 15 or formats.single_column_access.nunique() != 4:
+        raise ValueError("incomplete file-format matrix")
+    repeats = np.where(formats.method.isin(("WholeFile-Zstd-L9", "WholeFile-LZMA", "WholeFile-Brotli"))
+                       & (formats.raw_bytes > 50_000_000), 1, 3)
+    if not np.array_equal(repeats, formats.timed_trials):
+        raise ValueError("incorrect file-format trial counts")
+    if formats.groupby("method").single_column_access.nunique().ne(1).any() or (
+        formats.groupby("method").single_column_access.first().to_dict() !=
+        csv["file_formats_method_summary"].set_index("method").single_column_access.to_dict()
+    ):
+        raise ValueError("file-format access tags disagree")
+    for detail, summary in ((main, csv["benchmark_method_summary"]),
+                            (formats, csv["file_formats_method_summary"])):
+        if set(detail.method) != set(summary.method) or summary.method.duplicated().any():
+            raise ValueError("method summary coverage mismatch")
+        reference = detail[detail.method.eq("M2S-CR")].set_index("dataset").compressed_bytes
+        for row in summary.itertuples():
+            group = detail[detail.method.eq(row.method)]
+            diff = group.compressed_bytes - group.dataset.map(reference)
+            metrics = dict(macro_cr=group.compression_ratio.mean(), pooled_cr=pooled(group),
+                           mean_bpv=group["Bits/val"].mean(), equal_weight_encode_mbs=group["Encode MB/s"].mean(),
+                           pooled_encode_mbs=speed(group, "Encode MB/s"),
+                           equal_weight_decode_mbs=group["Decode MB/s"].mean(),
+                           pooled_decode_mbs=speed(group, "Decode MB/s"), wins=(diff < 0).sum(),
+                           ties=(diff == 0).sum(), losses=(diff > 0).sum())
+            if any(not np.isclose(getattr(row, field), value, rtol=1e-11) for field, value in metrics.items()):
+                raise ValueError(f"method summary mismatch for {row.method}")
+
+    trials = csv["benchmark_trials"]
+    keys = ["dataset", "method"]
+    lookup = main[~main.method.eq("M2S-Full-CR")].set_index(keys)
+    if not trials.groupby(["dataset", "trial"]).method_order.apply(
+        lambda order: sorted(order) == list(range(1, len(order) + 1))
+    ).all():
+        raise ValueError("invalid benchmark method order")
+    if set(trials.groupby(keys).groups) != set(lookup.index):
+        raise ValueError("benchmark trial coverage mismatch")
+    for rate in (1, 10, 100):
+        field = f"e2e_{rate}mbps_s"
+        paired = trials.encode_wall_s + trials.compressed_bytes / (125_000 * rate)
+        median = paired.groupby([trials.dataset, trials.method]).median()
+        if not (np.allclose(paired, trials[field], rtol=1e-11) and
+                np.allclose(lookup.loc[median.index, field], median, rtol=1e-11)):
+            raise ValueError(f"paired E2E mismatch at {rate} Mbps")
+    from run_benchmark import add_encode_intervals
+
+    interval_columns = [c for c in csv["benchmark_method_summary"] if "_ci95_" in c]
+    intervals = csv["benchmark_method_summary"][["method", *interval_columns]].to_dict("records")
+    add_encode_intervals(intervals, trials.to_dict("records"))
+    if not np.allclose(pd.DataFrame(intervals)[interval_columns],
+                       csv["benchmark_method_summary"][interval_columns], rtol=1e-10):
+        raise ValueError("bootstrap confidence intervals disagree with raw trials")
+    for row in csv["benchmark_method_summary"].itertuples():
+        for mode in ("equal_weight", "pooled"):
+            low = getattr(row, f"{mode}_encode_ci95_low")
+            high = getattr(row, f"{mode}_encode_ci95_high")
+            if not 0 < low <= high:
+                raise ValueError(f"invalid encode confidence interval for {row.method}")
+    if not sprint.equals(csv["sprint_batch_2"]) or not (
+        (sprint.negative_mv_edges <= sprint.mv_edges) &
+        (sprint.negative_mv_wasted_bytes >= sprint.negative_mv_edges) &
+        ((sprint.negative_mv_wasted_bytes == 0) == (sprint.negative_mv_edges == 0))
+    ).all():
+        raise ValueError("inconsistent Sprint edge counts or bytes")
+
+    queries = csv["queries_q1_q7_summary"]
+    numeric = queries["query"].str.startswith(("Q4", "Q5", "Q7-SUM"))
+    if not (queries.verified_numeric_exact.astype(str).eq(np.where(numeric, "True", "N/A")).all() and
+            queries.verified_bit_exact.astype(str).eq(np.where(numeric, "N/A", "True")).all()):
+        raise ValueError("incorrect Q1–Q7 verification semantics")
+    for name in ("queries_q1_q7_summary", "storage_query_random_q5", "storage_query_trials"):
+        frame = csv[name]
+        q5 = frame[frame["query"].str.startswith("Q5")]
+        skipped = q5.chunks_without_target_request.astype(float)
+        ancestor = q5.chunks_target_already_decoded_as_ancestor.astype(float)
+        if not ((skipped >= ancestor) & (ancestor >= 0) &
+                (q5.chunks_target_payload_actually_avoided.astype(float) == skipped - ancestor)).all():
+            raise ValueError(f"invalid Q5 ancestor accounting in {name}")
+
+
+def verify_storage_and_causal(csv):
+    keys = ["dataset", "format", "regime", "query", "predicate_id", "threads"]
+    measured = csv["storage_query_tradeoff_summary"]
+    measured = measured[measured.regime.isin(("Hot", "Cold pread", "Decode CPU"))]
+    summaries = pd.concat([measured, csv["storage_query_random_q5"]]).set_index(keys)
+    trials = csv["storage_query_trials"]
+    cold_trials = trials[trials.regime.eq("Cold pread")]
+    if cold_trials.cache_resident_pages.astype(int).ne(0).any():
+        raise ValueError("cold pread began with resident file pages")
+    for key, group in csv["storage_query_trials"].query("trial > 0").groupby(keys):
+        summary = summaries.loc[key]
+        percentiles = np.percentile(group.wall_s * 1000, [50, 95, 99])
+        if int(summary.trials) != len(group) or not np.allclose(
+            summary[["p50_ms", "p95_ms", "p99_ms"]].astype(float), percentiles
+        ):
+            raise ValueError(f"incorrect storage quantiles for {key}")
+    storage = csv["storage_query_tradeoff_summary"]
+    q1 = storage[storage["query"].eq("Q1 Full")]
+    cpu = q1[q1.regime.eq("Decode CPU")].set_index(["dataset", "threads", "format"]).p50_ms
+    cold = q1[q1.regime.eq("Cold pread")].set_index(["dataset", "format"]).pread_bytes
+    for (dataset, threads, rate), group in q1[q1.regime.eq("Bandwidth model")].groupby(
+        ["dataset", "threads", "bandwidth_MB_s"]
+    ):
+        costs = np.array([float(cpu.loc[dataset, threads, fmt]) +
+                          float(cold.loc[dataset, fmt]) / (float(rate) * 1000) for fmt in group.format])
+        if not np.allclose(costs, group.modeled_ms.astype(float)) or (
+            group.global_best.astype(str).eq("True").to_numpy().nonzero()[0].tolist() != [int(costs.argmin())]
+        ):
+            raise ValueError(f"incorrect global bandwidth envelope for {dataset}/{threads}/{rate}")
+    for row in q1[q1.regime.eq("Crossover")].itertuples():
+        t = float(cpu.loc[row.dataset, row.threads, row.format]) - float(cpu.loc[row.dataset, row.threads, row.competitor])
+        s = float(cold.loc[row.dataset, row.format]) - float(cold.loc[row.dataset, row.competitor])
+        expected = -s / (1000 * t) if t else 0
+        if ((expected > 0 and (row.crossover_MB_s == "" or
+                              not np.isclose(float(row.crossover_MB_s), expected))) or
+                (expected <= 0 and row.crossover_MB_s != "")):
+            raise ValueError(f"invalid crossover for {row.dataset}/{row.format}/{row.competitor}")
+    random_q5 = csv["storage_query_random_q5"]
+    if random_q5.dataset.nunique() != 5 or not random_q5.groupby("dataset").predicate_id.nunique().eq(20).all():
+        raise ValueError("incomplete randomized Q5 predicates")
+    causal = csv["causal_ablations_summary"]
+    if set(causal.suite) != {"Forest", "Parallel", "Router", "Shortlist"}:
+        raise ValueError("incomplete causal ablation matrix")
+    for key, group in causal.groupby(["dataset", "suite"]):
+        if group.raw_bytes.nunique() != 1 or (group.trials <= 0).any():
+            raise ValueError(f"causal inputs or trial counts disagree for {key}")
+    parallel = causal[causal.suite.eq("Parallel")]
+    for key, group in parallel.groupby(["dataset", "chunk_size", "threads"]):
+        group = group.set_index(group.warm_start.astype(str))
+        observed = float(group.loc["True", "warm_vs_cold_cr_pct"])
+        if not np.isclose(observed, 100 * (group.loc["True", "cr"] / group.loc["False", "cr"] - 1)):
+            raise ValueError(f"warm-start delta mismatch for {key}")
+
+
+def format_and_causal_tables(csv):
+    formats = csv["file_formats_method_summary"]
+    causal = csv["causal_ablations_summary"]
+    shortlist = causal[causal.suite.eq("Shortlist") & causal.dataset.eq("Traffic")].set_index("variant")
+    warm = causal[causal.suite.eq("Parallel") & causal.dataset.eq("Electricity") &
+                  causal.threads.eq(16) & causal.warm_start.astype(str).eq("True")]
+    reuse = causal[causal.variant.eq("Forest-Reuse")].reuse_hit_pct.astype(float)
+    return ["### File-format comparison", "",
+            table(("Format", "Single-column access", "Macro CR", "Pooled CR", "Mean bpv",
+                   "Equal-weight encode/decode MB/s", "Pooled encode/decode MB/s", "W/T/L"), [
+        (r.method, r.single_column_access, f"{r.macro_cr:.4f}", f"{r.pooled_cr:.4f}", f"{r.mean_bpv:.4f}",
+         f"{r.equal_weight_encode_mbs:.2f} / {r.equal_weight_decode_mbs:.2f}",
+         f"{r.pooled_encode_mbs:.2f} / {r.pooled_decode_mbs:.2f}", f"{r.wins}/{r.ties}/{r.losses}")
+        for r in formats.itertuples()
+    ]), "", "The requested method list contains 15 formats across four access categories. The file-format report gives codec settings and trial counts. Wins, ties, and losses use compressed bytes versus M2S-CR. [Report](results/file_formats_report.md) · [Figure 11](results/figures/fig11_fullscale_and_file_formats.png)", "",
+            "Blosc2 traded compression ratio for throughput. The archival LZMA runs use preset 3. The Parquet file-format benchmark enables dictionaries for plain Zstd and Snappy. The cold query study uses dictionary-free Parquet with row-group statistics.", "",
+            "### Same-input causal ablations", "",
+            table(("Traffic parent shortlist", "Encode MB/s", "CR"), [
+                (name, f"{shortlist.loc[name, 'encode_MB_s']:.2f}", f"{shortlist.loc[name, 'cr']:.4f}")
+                for name in ("Full", "Top-32", "Top-16", "Top-8")
+            ]), "", table(("Electricity rows/chunk · 24,576 rows · 16T", "Warm-start CR change vs independent"), [
+                (int(r.chunk_size), f"{float(r.warm_vs_cold_cr_pct):+.4f}%")
+                for r in warm.sort_values("chunk_size").itertuples()
+            ]), "", f"Forest-Reuse measured {reuse.min():.2f}–{reuse.max():.2f}% hits. "
+            "Greedy, SlowDecay and ColumnCache use the same native engine. [Report](results/causal_ablations_report.md)", ""]
+
+
 def sync(path, content, write):
     original = path.read_text(encoding="utf-8")
     pattern = re.escape(BEGIN) + r".*?" + re.escape(END)
@@ -308,12 +519,21 @@ def main():
     parser.add_argument("--write", action="store_true", help="Refresh both documentation blocks")
     args = parser.parse_args()
     csv = read_results()
+    verify_evidence(csv)
+    verify_storage_and_causal(csv)
     benchmark, route, pooled_mb_s = benchmark_tables(csv)
     query, delta = query_tables(csv)
     sync(ROOT / "README.md", benchmark + granularity_tables(csv) + query + storage_tables(csv)
-         + dynamic_tables(csv) + precision_tables(csv), args.write)
+         + dynamic_tables(csv) + precision_tables(csv) + format_and_causal_tables(csv), args.write)
     sync(ROOT / "docs/research_proposal.md", [
-        "15 个数据集的主基准采用 1 次预热和 5 次随机顺序计时。",
+        "18 个未截断数据集（760.21 MB）的主基准采用 1 次预热和 5 次随机顺序计时。",
+        "所有主基准轮次均按 IEEE-754 uint64 比较。静态 1、10、100 Mbps 的 E2E 使用每轮编码耗时与该轮发送耗时之和的中位数。",
+        next(line for line in benchmark if line.startswith("M2S-CR achieved")),
+        next(line.replace("(results/", "(../results/") for line in benchmark if "negative-gain" in line),
+        "15 种文件格式涵盖 Parquet、Blosc2、FPZIP-2D、整文件压缩以及 M2S/单变量列式布局。",
+        "五个非平铺真实数据集的冷盘 pread 比较使用对等索引和每集 20 个随机 Q5 谓词。模型同时报告 1T、16T 交叉点及全局最短延迟。",
+        "同输入消融覆盖 Top-8/16/32/Full、森林复用、原生路由和 24,576 行 Electricity 上不同块长的 warm-start。",
+        "复现步骤包括第三方依赖获取、主数据及 SDRBench 获取、22 个规范化数组的哈希校验。详见 [环境清单](../configs/environment_manifest.json) 和 [数据集清单](../configs/dataset_manifest.json)。",
         f"M2S-CR 的原生路由耗时为 {route:.3f} μs/实际路由列，汇总编码吞吐为 {pooled_mb_s:.2f} MB/s。",
         f"统一 N=1024 时，Electricity 的 1T→16T 编码压缩率变化为 {delta:+.3%}。",
         "Q1–Q7 的无界对照使用 max_depth=0。SCAN、Point、Slice 与 Decode 进行按位校验，"
@@ -321,15 +541,21 @@ def main():
         "TSC ticks 来自校准后的 __rdtsc()。M2S v5 的 Zone-Map 支持整块裁剪，"
         "v4 的过滤聚合可在计算谓词后跳过目标列。完整数据及复现入口见 [README](../README.md)。",
     ], args.write)
-    for number in range(1, 11):
+    for number in range(1, 12):
         figures = list((RESULTS / "figures").glob(f"fig{number}_*.png"))
         if len(figures) != 1:
             raise ValueError(f"Expected one figure for fig{number}")
+        if not figures[0].stat().st_size:
+            raise ValueError(f"Empty figure {number}")
         with Image.open(figures[0]) as figure:
             if figure.format != "PNG" or not np.allclose(figure.info.get("dpi", (0, 0)), 300, atol=.1):
                 raise ValueError(f"Expected 300 DPI PNG for fig{number}")
+            sources = json.loads(figure.info.get("BenchmarkSources", "{}"))
+            if not sources or any(sha256((RESULTS / name).read_bytes()).hexdigest() != digest
+                                  for name, digest in sources.items()):
+                raise ValueError(f"Figure {number} is missing current CSV source digests")
             figure.verify()
-    print(f"PASS: both docs match {len(csv)} published CSVs and fig1–fig10 exist")
+    print(f"PASS: both docs match {len(csv)} published CSVs and fig1–fig11 exist")
 
 
 if __name__ == "__main__":

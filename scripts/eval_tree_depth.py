@@ -19,7 +19,7 @@ from m2s_compress.pipeline import M2SCompressor, _CHUNK, _DIRECTORY, _forest_ord
 
 from benchmark_verification import verify_chunks
 
-DATASETS = {"JenaClimate": 14, "Weather": 21, "AppliancesEnergy": 28, "Electricity": 321, "Traffic": 862}
+DATASETS = {"JenaClimate": 14, "Weather": 21, "AppliancesEnergy": 28, "Electricity": 321, "Traffic": 862, "UCIHydraulic": 17, "UCIGasDrift": 128}
 DEPTHS = {1: "1 (Star)", 2: "2", 3: "3", 0: "inf (MST)"}
 
 

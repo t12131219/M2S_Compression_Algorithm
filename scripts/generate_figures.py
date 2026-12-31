@@ -2,6 +2,8 @@
 """Render the M2S publication figures from benchmark CSVs."""
 
 import argparse
+from hashlib import sha256
+import json
 from pathlib import Path
 
 import matplotlib
@@ -18,6 +20,7 @@ import pandas as pd
 from codec_families import UNIVARIATE_FAMILIES
 
 RESULTS = Path(__file__).resolve().parents[1] / "results"
+source_digests = {}
 BLUE, ORANGE, GREEN, PINK, SKY, VERMILION, BLACK = (
     "#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00", "#253047",
 )
@@ -55,7 +58,8 @@ def title(ax, text):
 
 
 def save(fig, output, filename):
-    fig.savefig(output / filename, dpi=300, facecolor="white")
+    fig.savefig(output / filename, dpi=300, facecolor="white",
+                metadata={"BenchmarkSources": json.dumps(source_digests, sort_keys=True)})
     plt.close(fig)
 
 
@@ -78,7 +82,7 @@ def fig1(benchmark, output):
     table = table.loc[datasets].reindex(columns=CR_METHODS)
     fig, (ax, mean_ax) = plt.subplots(1, 2, figsize=(18, 6.4), layout="constrained",
                                       gridspec_kw={"width_ratios": [4.6, 1]})
-    title(ax, "Compression ratio across 15 datasets")
+    title(ax, f"Compression ratio across {len(datasets)} datasets")
     grouped(ax, table, CR_COLORS, rotation=38)
     ax.legend(loc="upper center", bbox_to_anchor=(.5, -.29), ncols=5, columnspacing=1.1)
     title(mean_ax, "Mean across datasets")
@@ -90,7 +94,7 @@ def fig1(benchmark, output):
     mean_ax.set_xlim(0, mean.max() * 1.25)
     mean_ax.set_xlabel("Mean compression ratio (×)")
     mean_ax.grid(axis="x")
-    save(fig, output, "fig1_cr_15datasets.png")
+    save(fig, output, "fig1_cr_18datasets.png")
 
 
 def fig2(benchmark, ablation, output):
@@ -138,7 +142,7 @@ def fig2(benchmark, ablation, output):
     normalized = {}
     for bandwidth in PROFILES:
         subset = benchmark.copy()
-        subset["latency"] = subset["encode_wall_s"] + subset["compressed_bytes"] / (125_000 * bandwidth)
+        subset["latency"] = subset[f"e2e_{bandwidth:g}mbps_s"]
         subset["relative"] = subset["latency"] / subset.groupby("dataset")["latency"].transform("min")
         normalized[bandwidth] = subset.groupby("method")["relative"].mean()
     matrix = pd.DataFrame(normalized).loc[all_methods]
@@ -168,7 +172,7 @@ def fig3(ablation, depth, output):
     title(pareto, "b  Compression and read amplification by tree depth")
     markers = ("o", "^", "s", "D")
     datasets = depth["dataset"].unique()
-    for name, color in zip(datasets, (BLUE, GREEN, ORANGE, VERMILION, BLACK), strict=True):
+    for name, color in zip(datasets, (BLUE, GREEN, ORANGE, VERMILION, BLACK, SKY, PINK), strict=True):
         subset = depth.loc[depth["dataset"] == name].sort_values("depth")
         pareto.plot(subset["max_raf"], subset["cr"], color=color, label=name, lw=1.45)
         if len(subset[["max_raf", "cr"]].drop_duplicates()) == 1:
@@ -353,8 +357,8 @@ def fig7(univariate, group_lodo, output):
         "zstd": "Zstd", "Best-Fixed-Univariate": "Best-Fixed",
     }
     source = univariate[univariate["granularity"].eq("chunked-1024")]
-    suite1 = source[source["suite"].eq("Suite1")].pivot(index="dataset", columns="method", values="bpv")
-    suite2 = source[source["suite"].eq("Suite2")].groupby("method")["bpv"].mean()
+    suite1 = source[source["suite"].eq("Suite1")].pivot(index="dataset", columns="method", values="same_framing_bpv")
+    suite2 = source[source["suite"].eq("Suite2")].groupby("method")["same_framing_bpv"].mean()
     suite1 = suite1.rename(index={
         "bitcoin_transactions_f_tw": "Bitcoin", "city_temperature_f_tw": "City temp.",
         "food_prices_tw": "Food prices", "gov26_tw": "Gov26", "nyc29_tw": "NYC29",
@@ -362,7 +366,7 @@ def fig7(univariate, group_lodo, output):
     suite1.loc["Suite 2 mean\n(31 datasets)"] = suite2
     table = suite1[list(methods)].rename(columns=methods)
     grouped(sanity, table, (BLACK, BLUE, GREEN, ORANGE, VERMILION, PINK))
-    sanity.set_ylabel("Bits per value")
+    sanity.set_ylabel("M2S v4 bits per value")
     sanity.tick_params(axis="x", labelsize=8)
     sanity.legend(ncol=3, fontsize=8, loc="upper center", bbox_to_anchor=(.5, -.11))
     title(sanity, r"a   Univariate sanity check ($M=1$)")
@@ -542,82 +546,128 @@ def fig9(phases, dynamic, precision, output):
     save(fig, output, "fig9_dynamic_bypass_and_path_b.png")
 
 
-def fig10(storage, benchmark, methods, scaling, output):
-    fig = plt.figure(figsize=(20, 8.2), layout="constrained")
-    outer = fig.add_gridspec(1, 3, width_ratios=(1.15, 1.1, 1))
+def fig10(storage, causal, output):
+    fig = plt.figure(figsize=(21, 8), layout="constrained")
+    outer = fig.add_gridspec(1, 3, width_ratios=(1.2, 1.15, 1))
     scan = outer[0].subgridspec(2, 1)
     gains = outer[2].subgridspec(2, 1)
     cold = fig.add_subplot(outer[1])
-    colors = {"M2S-Star": GREEN, "ALP": BLUE, "Uncompressed-Columnar": BLACK,
-              "Zstd": VERMILION, "M2S-MST": PINK, "M2S-Star-ZM": ORANGE}
-    labels = {"Uncompressed-Columnar": "Uncompressed", "M2S-Star-ZM": "M2S-Star-ZM (8 B/col)"}
-    rates = np.geomspace(100, 50000, 200)
+    colors = {"M2S-Star": GREEN, "M2S-MST": PINK, "ALP": BLUE,
+              "Uncompressed-Columnar": BLACK, "Zstd": VERMILION}
+    rates = np.geomspace(100, 50000, 1200)
     for index, dataset in enumerate(("JenaClimate", "Traffic")):
         ax = fig.add_subplot(scan[index])
-        rows = storage[(storage.dataset == dataset) & (storage.threads == 16)]
-        for method in list(colors)[:-1]:
-            sample = rows[(rows.regime == "Bandwidth model") & (rows.format == method)].iloc[0]
-            ax.plot(rates, sample.p50_ms + sample.model_bytes / (rates * 1000),
-                    color=colors[method], label=labels.get(method, method))
-        crossings = rows[(rows.regime == "Crossover") & (rows.format == "M2S-Star")]
-        values = crossings.set_index("competitor").crossover_MB_s
-        for method in ("ALP", "Uncompressed-Columnar"):
-            ax.axvline(values[method], color=colors[method], lw=1, linestyle=":")
-        ax.text(.97, .98, f"Star faster below B*\nALP  {values['ALP']:.2f} MB/s\n"
-                f"Raw  {values['Uncompressed-Columnar'] / 1000:.3f} GB/s",
-                transform=ax.transAxes, ha="right", va="top", fontsize=9,
-                bbox=dict(facecolor="white", edgecolor="none", alpha=.92))
+        rows = storage[storage.dataset.eq(dataset)]
+        model = rows[rows.regime.eq("Bandwidth model") & rows.threads.eq(16)]
+        cpu = rows[rows.regime.eq("Decode CPU") & rows.threads.eq(16)].set_index("format").p50_ms
+        for method, color in colors.items():
+            sample = model[model.format.eq(method)].iloc[0]
+            cost = cpu[method] + sample.model_bytes / (rates * 1000)
+            ax.plot(rates, cost, color=color, label=method.replace("-Columnar", ""))
+        # The global envelope includes indexed variants, even when their curves are omitted.
+        full_costs = [cpu[r.format] + r.model_bytes / (rates * 1000)
+                      for r in model.drop_duplicates("format").itertuples()]
+        ax.plot(rates, np.min(full_costs, axis=0), color=BLACK, linestyle="--",
+                linewidth=2, label="Global best (all layouts)")
+        crossing = rows[rows.regime.eq("Crossover")]
+        for r in crossing.itertuples():
+            if "M2S-Star" not in (r.format, r.competitor):
+                continue
+            competitor = r.competitor if r.format == "M2S-Star" else r.format
+            if competitor in colors and 100 <= r.crossover_MB_s <= 50000:
+                ax.axvline(r.crossover_MB_s, color=colors[competitor], lw=1,
+                           linestyle=":" if r.threads == 1 else "-.")
+        ax.text(.03, .04, "Star pairwise crossings\nDotted 1T · Dash-dot 16T",
+                transform=ax.transAxes, fontsize=8)
         ax.set(xscale="log", yscale="log", ylabel="Latency (ms)", xlim=(100, 50000))
-        title(ax, f"(a) 16T full scan · {dataset}" if not index else dataset)
-        ax.grid(axis="y", which="major")
+        title(ax, f"(a) 16T full-scan model · {dataset}" if not index else dataset)
+        ax.grid(axis="y")
         if index:
-            ax.set_xlabel("Storage bandwidth (100 MB/s object store → 50 GB/s RAM)")
-            ax.legend(ncol=3, fontsize=8, loc="upper center", bbox_to_anchor=(.5, -.2))
+            ax.set_xlabel("Storage bandwidth (MB/s)")
+            ax.legend(ncol=2, fontsize=8, loc="upper center", bbox_to_anchor=(.5, -.18))
 
-    queries = storage[(storage.regime == "Cold pread") & (storage["query"] == "Q5 Filter-SUM")]
-    datasets = ["JenaClimate", "Weather", "Electricity", "Traffic"]
-    for method, offset in zip(colors, np.linspace(-.34, .34, len(colors)), strict=True):
-        rows = queries[queries.format == method].set_index("dataset").loc[datasets]
+    queries = storage[storage.regime.eq("Cold pread") & storage["query"].eq("Q5 Filter-SUM")]
+    datasets = ["JenaClimate", "Weather", "Electricity", "Traffic", "UCIHydraulic"]
+    indexed = {"ALP-ZM": BLUE, "M2S-Uni-ZM": SKY, "M2S-Star-ZM": GREEN,
+               "M2S-MST-ZM": PINK, "Parquet-Zstd": ORANGE, "Parquet-BSS-Zstd": VERMILION}
+    for (method, color), offset in zip(indexed.items(), np.linspace(-.35, .35, len(indexed)), strict=True):
+        rows = queries[queries.format.eq(method)].set_index("dataset").loc[datasets]
         cold.errorbar(np.arange(len(datasets)) + offset, rows.p50_ms,
                       yerr=[np.zeros(len(rows)), rows.p95_ms - rows.p50_ms],
-                      color=colors[method], fmt="o", ms=4, capsize=2, label=labels.get(method, method))
-    cold.set_xticks(range(len(datasets)), datasets, rotation=16)
+                      color=color, fmt="o", ms=4, capsize=2, label=method)
+    cold.set_xticks(range(len(datasets)), datasets, rotation=22)
     cold.set(ylabel="Latency (ms) · P50 with P95 upper marker", yscale="log")
-    title(cold, "(b) Cold pread · Q5 Filter-SUM")
-    cold.grid(axis="y", which="major")
-    cold.legend(ncol=2, fontsize=8, loc="upper center", bbox_to_anchor=(.5, -.10))
+    title(cold, "(b) Indexed cold pread · Q5 Filter-SUM")
+    cold.grid(axis="y")
+    cold.legend(ncol=2, fontsize=8, loc="upper center", bbox_to_anchor=(.5, -.13))
 
     encode = fig.add_subplot(gains[0])
     retention = fig.add_subplot(gains[1])
-    traffic = benchmark[(benchmark.dataset == "Traffic") & (benchmark.method == "M2S-CR")].iloc[0]
-    pooled = methods.set_index("method").loc["M2S-CR", "pooled_encode_mbs"]
-    electricity = scaling[(scaling.dataset == "Electricity") & (scaling["format"] == "M2S-CR")
-                          & (scaling.operation == "encode")].set_index("threads")
-    delta = 100 * (electricity.loc[16, "cr"] / electricity.loc[1, "cr"] - 1)
-    # Historical measurements appear in the Round 2 audit, sections 3 and 4.
-    for axis, categories, before, after in (
-        (encode, ["Traffic", "15-dataset pooled"], [45.0, 100.49], [traffic["Encode MB/s"], pooled]),
-        (retention, ["Electricity 1T → 16T"], [11.93], [-delta]),
-    ):
-        x = np.arange(len(categories))
-        for shift, values, color, label in ((-.18, before, SKY, "Round 2"),
-                                             (.18, after, BLUE, "Wave 1–2 engine")):
-            bars = axis.bar(x + shift, values, .34, color=color, label=label)
-            axis.bar_label(bars, fmt="%.2f", padding=3, fontsize=9)
-        axis.set_xticks(x, categories)
-        axis.set_ylim(0, 1.23 * max(before + after))
-        axis.grid(axis="y")
-    title(encode, "(c) Wave 1 engineering gains")
-    encode.set_ylabel("Encode throughput (MB/s)")
-    encode.legend(loc="upper left", fontsize=8)
-    retention.set_ylabel("Parallel CR loss (%)")
+    shortlist = causal[causal.suite.eq("Shortlist") & causal.dataset.eq("Traffic")].set_index("variant")
+    order = ["Full", "Top-32", "Top-16", "Top-8"]
+    bars = encode.bar(order, shortlist.loc[order, "encode_MB_s"], color=BLUE)
+    encode.bar_label(bars, labels=[f"{cr:.3f}×" for cr in shortlist.loc[order, "cr"]], padding=3)
+    encode.set_ylim(0, 1.2 * shortlist.encode_MB_s.max())
+    encode.set_ylabel("Encode MB/s · CR above bars")
+    title(encode, "(c) Same-input ablations · Traffic shortlist")
+    rows = causal[causal.dataset.eq("Electricity") & causal.suite.eq("Parallel") & causal.threads.eq(16)]
+    lengths = [256, 512, 1024, 2048]
+    delta = [rows.loc[rows.variant.eq(f"{n}/16/Warm-Start"), "warm_vs_cold_cr_pct"].iloc[0] for n in lengths]
+    bars = retention.bar(list(map(str, lengths)), delta, color=[GREEN if x >= 0 else VERMILION for x in delta])
+    retention.bar_label(bars, labels=[f"{value:+.2f}%" for value in delta], padding=3)
+    retention.margins(y=.12)
+    retention.axhline(0, color=BLACK, lw=1)
+    retention.set(xlabel="Rows per chunk", ylabel="Warm-start CR change vs independent (%)")
+    title(retention, "Electricity · 24,576 rows · 16T")
+    for ax in (encode, retention):
+        ax.grid(axis="y")
     save(fig, output, "fig10_storage_query_pareto.png")
+
+
+def fig11(benchmark, ablation, formats, methods, output):
+    fig, (corpus, pareto) = plt.subplots(1, 2, figsize=(22, 7), layout="constrained",
+                                         gridspec_kw={"width_ratios": (1.65, 1)})
+    names = ["M2S-CR", "M2S-Uni-Router", "ALP", "Zstd", "Parquet-BSS-Zstd",
+             "Blosc2-BitShuf-Zstd", "WholeFile-Zstd-L3", "FPZIP-2D"]
+    from_main = pd.concat([benchmark[benchmark.method.eq("M2S-CR")],
+                           ablation[ablation.method.eq("M2S-Uni-Router")]])
+    data = pd.concat([from_main, formats[formats.method.isin(names[2:])]])
+    order = from_main.dataset.drop_duplicates().tolist()
+    ratios = data.pivot(index="dataset", columns="method", values="compression_ratio").loc[order, names]
+    grouped(corpus, ratios, (BLACK, GREEN, BLUE, SKY, ORANGE, PINK, VERMILION, "#856D35"), rotation=50)
+    for tick in corpus.get_xticklabels():
+        if tick.get_text().startswith("UCI"):
+            tick.set(color=VERMILION, fontweight="bold")
+    total = from_main.loc[from_main.method.eq("M2S-CR"), "raw_bytes"].sum() / 1e6
+    title(corpus, f"(a) Full-scale compression · {len(order)} datasets · {total:.1f} MB")
+    corpus.legend(ncol=4, fontsize=8, loc="upper center", bbox_to_anchor=(.5, -.33))
+    markers = [("O(1)", "o", BLUE, "O(1) column access"),
+               ("RowGroup", "s", ORANGE, "Row-group columnar"),
+               ("None", "^", GREEN, "Whole matrix / block")]
+    for prefix, marker, color, label in markers:
+        rows = methods[methods.single_column_access.str.startswith(prefix)]
+        pareto.scatter(rows.pooled_encode_mbs, rows.pooled_cr, marker=marker, color=color, label=label)
+    offsets = {"M2S-CR": (7, 6), "M2S-Star-ZM": (7, -12), "WholeFile-Zstd-L3": (5, 8),
+               "Blosc2-BitShuf-Zstd": (5, -13), "Parquet-Snappy": (5, -11),
+               "Parquet-BSS-Zstd": (5, 14), "Parquet-Zstd": (5, 10)}
+    for row in methods.itertuples():
+        pareto.annotate(row.method, (row.pooled_encode_mbs, row.pooled_cr),
+                        xytext=offsets.get(row.method, (5, 4)), textcoords="offset points", fontsize=8)
+    frontier = methods.sort_values(["pooled_encode_mbs", "pooled_cr"], ascending=False)
+    frontier = frontier[frontier.pooled_cr > frontier.pooled_cr.cummax().shift(fill_value=0)]
+    pareto.plot(frontier.pooled_encode_mbs, frontier.pooled_cr, "--", color=BLACK, alpha=.45)
+    pareto.set(xscale="log", xlabel="Pooled encode throughput (MB/s)", ylabel="Pooled compression ratio (×)")
+    pareto.margins(x=.22, y=.10)
+    pareto.grid(axis="y")
+    pareto.legend(fontsize=8)
+    title(pareto, "(b) Compression, throughput, and column access")
+    save(fig, output, "fig11_fullscale_and_file_formats.png")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results-dir", type=Path, default=RESULTS)
-    parser.add_argument("--only", type=int, choices=range(1, 11), nargs="+")
+    parser.add_argument("--only", type=int, choices=range(1, 12), nargs="+")
     args = parser.parse_args()
     results = args.results_dir
     output = results / "figures"
@@ -633,11 +683,14 @@ def main():
         8: (fig8, ("queries_q1_q7_summary.csv", "multicore_scaling_summary.csv")),
         9: (fig9, ("dynamic_controlled_phases.csv", "dynamic_controlled_summary.csv",
                    "high_precision_path_b_summary.csv")),
-        10: (fig10, ("storage_query_tradeoff_summary.csv", "benchmark_summary.csv",
-                     "benchmark_method_summary.csv", "multicore_scaling_summary.csv")),
+        10: (fig10, ("storage_query_tradeoff_summary.csv", "causal_ablations_summary.csv")),
+        11: (fig11, ("benchmark_summary.csv", "ablation_summary.csv", "file_formats_summary.csv",
+                     "file_formats_method_summary.csv")),
     }
     for number in args.only or figures:
         plot, files = figures[number]
+        source_digests.clear()
+        source_digests.update({name: sha256((results / name).read_bytes()).hexdigest() for name in files})
         plot(*(pd.read_csv(results / name) for name in files), output)
 
 

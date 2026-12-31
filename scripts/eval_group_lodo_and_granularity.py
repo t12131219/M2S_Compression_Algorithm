@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Group-held-out router, hygiene, and chunk-granularity evaluation."""
 
+import argparse
 import csv
 from pathlib import Path
 import sys
@@ -27,9 +28,11 @@ FAMILIES = {
     "ETT": ("ETTh1", "ETTh2", "ETTm1", "ETTm2"),
     "Meteorology": ("Weather", "JenaClimate"),
     "PowerGrid": ("Electricity", "ElectricityLD"),
-    "AirQuality": ("AirQualityUCI", "BeijingAirQuality"),
+    "ChemicalAirSensor": ("AirQualityUCI",), "UrbanAirMonitoring": ("BeijingAirQuality",),
     "AppliancesEnergy": ("AppliancesEnergy",), "ExchangeRate": ("ExchangeRate",),
     "NationalIllness": ("NationalIllness",), "Traffic": ("Traffic",),
+    "IndustrialHydraulic": ("UCIHydraulic",), "GasSensorArray": ("UCIGasDrift",),
+    "WearableIMU": ("UCIHARInertial",),
     "SyntheticDrift": ("SyntheticDrift",),
 }
 CHUNKS = (256, 512, 1024, 2048, 4096)
@@ -60,6 +63,7 @@ def exact_roundtrip(values, factory, chunk_size=1024, native=False):
 def measure(dataset, method, values, factory, chunk_size=1024, native=False):
     payload, codec = exact_roundtrip(values, factory, chunk_size, native)
     sizes = len(payload) if isinstance(payload, bytes) else sum(map(len, payload))
+    del payload, codec
     enc, dec = [], []
     for _ in range(3):
         codec = factory()
@@ -83,6 +87,7 @@ def measure(dataset, method, values, factory, chunk_size=1024, native=False):
         dec.append(perf_counter() - start)
         if not verify_lossless(values, decoded):
             raise RuntimeError(f"{dataset}/{method} timing round failed uint64 verification")
+        del decoded, payload
     encode_s, decode_s = median(enc), median(dec)
     compressed = sizes
     return {"dataset": dataset, "method": method, "rows": len(values), "channels": values.shape[1],
@@ -95,7 +100,7 @@ def measure(dataset, method, values, factory, chunk_size=1024, native=False):
 
 
 def load_data(config):
-    return {name: load_dataset(name, seed=config.get("seed", 42), max_rows=benchmark_row_limit(name, config))
+    return {name: load_dataset(name, cache_dir=None, seed=config.get("seed", 42), max_rows=benchmark_row_limit(name, config))
             for name in config["datasets"]}
 
 
@@ -183,8 +188,6 @@ def run_hygiene(config):
     active = np.asarray(data, dtype=np.float64)
     if active.shape != (10240, len(header) - 1):
         raise RuntimeError(f"unexpected active ElectricityLD window shape {active.shape}")
-    PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(PROCESSED_DIR / "ElectricityLD_active.npz", values=active)
     methods = [("M2S-CR", lambda: M2SCompressor()), ("M2S-Uni-Router", lambda: M2SCompressor(enable_mv=False)),
                ("Static-CrossColumn-ALP", lambda: make_c3_static_mcc(chunk_size=1024)),
                ("ALP", lambda: M2SCompressor(enable_mv=False, enable_router=False, fixed_codec="alp")),
@@ -248,8 +251,7 @@ def run_native_bulk(datasets):
     return rows
 
 
-def write_outputs(rows):
-    out = ROOT / "results"
+def write_outputs(rows, out):
     out.mkdir(parents=True, exist_ok=True)
     fields = list(dict.fromkeys(key for row in rows for key in row))
     with (out / "group_lodo_granularity_summary.csv").open("w", newline="", encoding="utf-8") as f:
@@ -268,14 +270,14 @@ def write_outputs(rows):
             lines.extend([f"## {section}", "", "| Dataset | Method | CR | bpv | Encode MB/s | Decode MB/s | MV edge % |", "| --- | --- | ---: | ---: | ---: | ---: | ---: |"])
             lines.extend(f"| {r['dataset']} | {r['method']} | {r['CR']:.4f} | {r['bpv']:.4f} | {r['encode_MB_s']:.3f} | {r['decode_MB_s']:.3f} | {r['mv_edge_pct']:.3f}% |" for r in group)
         if section == "Group-LODO":
-            lines.extend(["", "| Method | Macro CR | Pooled CR | Mean bpv | Mean Encode MB/s | Mean Decode MB/s | Wins / 15 |", "| --- | ---: | ---: | ---: | ---: | ---: | ---: |"])
+            lines.extend(["", "| Method | Macro CR | Pooled CR | Mean bpv | Mean Encode MB/s | Mean Decode MB/s | Wins |", "| --- | ---: | ---: | ---: | ---: | ---: | ---: |"])
             methods = list(dict.fromkeys(r["method"] for r in group))
             best_by_dataset = {name: max((r["CR"] for r in group if r["dataset"] == name)) for name in DATASETS}
             for method in methods:
                 selected = [r for r in group if r["method"] == method]
                 wins = sum(r["CR"] == best_by_dataset[r["dataset"]] for r in selected)
                 pooled = sum(r["raw_bytes"] for r in selected) / sum(r["compressed_bytes"] for r in selected)
-                lines.append(f"| {method} | {np.mean([r['CR'] for r in selected]):.4f} | {pooled:.4f} | {np.mean([r['bpv'] for r in selected]):.4f} | {np.mean([r['encode_MB_s'] for r in selected]):.3f} | {np.mean([r['decode_MB_s'] for r in selected]):.3f} | {wins}/15 |")
+                lines.append(f"| {method} | {np.mean([r['CR'] for r in selected]):.4f} | {pooled:.4f} | {np.mean([r['bpv'] for r in selected]):.4f} | {np.mean([r['encode_MB_s'] for r in selected]):.3f} | {np.mean([r['decode_MB_s'] for r in selected]):.3f} | {wins}/{len(selected)} |")
         if section in ("Chunk-Sweep", "Native-Bulk"):
             lines.extend(["", "| Method / chunk | Macro CR | Pooled CR | Mean bpv | Mean Encode MB/s | Mean Decode MB/s |", "| --- | ---: | ---: | ---: | ---: | ---: |"])
             keys = list(dict.fromkeys((r["method"], r.get("chunk_size") or "native") for r in group))
@@ -289,14 +291,25 @@ def write_outputs(rows):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--section", choices=("group", "granularity"), help="Run one set of experiments")
+    parser.add_argument("--output-dir", type=Path, default=ROOT / "results")
+    args = parser.parse_args()
     with (ROOT / "configs/benchmark_config.yaml").open(encoding="utf-8") as source:
         config = yaml.safe_load(source)
     datasets = load_data(config)
-    rows = run_group_lodo(datasets, config)
-    rows.extend(run_hygiene(config))
-    rows.extend(run_chunk_sweep(datasets))
-    rows.extend(run_native_bulk(datasets))
-    write_outputs(rows)
+    rows = []
+    if args.section != "group":
+        sweep_start = perf_counter()
+        rows.extend(run_chunk_sweep(datasets))
+        rows.extend(run_native_bulk(datasets))
+        print(f"Chunk sweep and native bulk completed in {perf_counter() - sweep_start:.1f} s", flush=True)
+        rows.extend(run_hygiene(config))
+        write_outputs(rows, args.output_dir)
+    if args.section != "granularity":
+        rows.extend(run_group_lodo(datasets, config))
+    write_outputs(rows, args.output_dir)
+    print(f"Family holdout matrix has {len(FAMILIES) - 1} real-world families plus SyntheticDrift.", flush=True)
     print(f"Completed {len(rows)} verified measurements", flush=True)
 
 

@@ -109,6 +109,10 @@ def query_row(dataset, name, fmt, cr, selectivity, rows, cols, tuples, samples, 
         throughput_gbs=tuples * 8 / seconds / 1e9, mpoints_s=tuples / seconds / 1e6,
         tsc_ticks_per_value=mean("cycles") / tuples, bytes_read=mean("bytes_read"),
         cols_decoded=mean("cols_decoded"), chunks_skipped=mean("chunks_skipped"),
+        # A target already decoded for the predicate is not a payload avoidance.
+        chunks_without_target_request=mean("chunks_without_target_request") if name.startswith("Q5") else "N/A",
+        chunks_target_already_decoded_as_ancestor=mean("chunks_target_already_decoded_as_ancestor") if name.startswith("Q5") else "N/A",
+        chunks_target_payload_actually_avoided=mean("chunks_target_payload_actually_avoided") if name.startswith("Q5") else "N/A",
         rows_matched=mean("rows_matched"), extra_note=note, verified_bit_exact="N/A" if numeric else True,
         verified_numeric_exact=True if numeric else "N/A",
     )
@@ -194,12 +198,13 @@ def evaluate_queries(dataset, values):
         def run_filter():
             result, stats = stream.filter_sum(predicate, target, threshold)
             assert stats.rows_matched == mask.sum() and stats.chunks_skipped == skipped
+            assert 0 <= stats.chunks_target_already_decoded_as_ancestor <= stats.chunks_without_target_request
             return result, stats
 
         stats = timed_trials(run_filter, lambda actual: assert_sums(actual, filtered), 5)
         record("Q5-FilterSUM", rows, 2, rows, [stats], mask.mean(),
                f"filter={predicate}; target={target}; threshold={threshold:.17g}; "
-               f"target-column skip rate={skipped / stream.num_chunks:.6f}; screened rows basis")
+               f"target payload avoidance rate={stats.chunks_target_payload_actually_avoided / stream.num_chunks:.6f}")
 
         stats = timed_trials(lambda: stream.point_batch(points_r, points_c),
                              lambda actual: assert_bits(actual, values[points_r, points_c]), 5)
@@ -327,11 +332,11 @@ def write_report(path, queries, scaling, ghz):
         lines += [f"### {dataset}", "", table(["Query", *formats],
                   [[key, *(values.get(fmt, "—") for fmt in formats)] for key, values in pivot.items()]), ""]
     lines += ["## Worst leaf and range filter", "", table(
-        ["Dataset", "MST leaf and same-chunk Star depth", "Selectivity", "Matched", "Chunks skipping target decode"],
+        ["Dataset", "MST leaf and same-chunk Star depth", "Selectivity", "Matched", "Chunks without target request", "Target decoded as ancestor", "Target payload actually avoided"],
         [[name, next(row["extra_note"] for row in queries if row["dataset"] == name and row["query"] == "Q2c-WorstLeaf"),
           f"{row['selectivity']:.2%}", int(row["rows_matched"]),
-          f"{int(row['chunks_skipped'])}/{ceil(row['rows_queried'] / N)} "
-          f"({row['chunks_skipped'] / ceil(row['rows_queried'] / N):.1%})"]
+          int(row["chunks_without_target_request"]), int(row["chunks_target_already_decoded_as_ancestor"]),
+          f"{int(row['chunks_target_payload_actually_avoided'])}/{ceil(row['rows_queried'] / N)}"]
          for name in dict.fromkeys(row["dataset"] for row in queries)
          for row in queries if row["dataset"] == name and row["query"] == "Q5-FilterSUM"
          and row["format"] == "M2S-Star"]), "",

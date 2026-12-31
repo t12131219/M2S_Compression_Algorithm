@@ -36,8 +36,10 @@ FIELDS = (
     "dataset", "method", "rows", "channels", "raw_bytes", "compressed_bytes",
     "compression_ratio", "compressed_fraction", "encode_wall_s", "decode_wall_s",
     "Encode MB/s", "Decode MB/s", "Bits/val", "bandwidth_mbps", "e2e_s", "sketch_s", "mv_s", "route_s", "encode_s",
-    "graph_s", "fit_s", "pack_s", "decode_s", "mv_edge_activation_ratio", "codec_selection_counts", "verified_chunks", "lossless",
-    "execution_path", "routed_columns", "encode_mbs_iqr", "decode_mbs_iqr", "encode_ms_p95",
+    "graph_s", "fit_s", "pack_s", "decode_s", "forest_rebuilt_chunks", "forest_reused_chunks",
+    "mv_edge_activation_ratio", "codec_selection_counts", "verified_chunks", "lossless",
+    "e2e_1mbps_s", "e2e_10mbps_s", "e2e_100mbps_s", "execution_path", "routed_columns",
+    "encode_mbs_iqr", "decode_mbs_iqr", "encode_ms_p95",
 )
 
 
@@ -47,9 +49,10 @@ def _evaluate(dataset, method, values, codec, bandwidth, edge_diagnostic=None):
     encode_wall = perf_counter() - start
     start = perf_counter()
     decoded_chunks = list(codec.iter_decode(payload))
-    # Include matrix assembly, as the public full-stream decoder does.
+    # Include matrix assembly as in the public full-stream decoder.
     decoded = np.concatenate(decoded_chunks, axis=0)
     decode_wall = perf_counter() - start
+    del decoded
     verified = verify_chunks(values, decoded_chunks, codec.chunk_size, f"{dataset}/{method}")
     raw, compressed = values.nbytes, len(payload)
     result = {
@@ -66,6 +69,8 @@ def _evaluate(dataset, method, values, codec, bandwidth, edge_diagnostic=None):
                              if codec.enable_router and name not in ("mv_a", "mv_b", "const_rle")),
         "verified_chunks": verified, "lossless": True,
     }
+    for rate in (1, 10, 100):
+        result[f"e2e_{rate}mbps_s"] = encode_wall + compressed / (125_000 * rate)
     result["codec_selection_counts"] = json.dumps(result["codec_selection_counts"], sort_keys=True)
     if edge_diagnostic is not None:
         result.update(edge_diagnostic(payload))
@@ -81,7 +86,10 @@ def summarize_trials(trials, metadata_fields=()):
         low, high = np.percentile([r[f"{direction.title()} MB/s"] for r in trials], [25, 75])
         result[f"{direction}_mbs_iqr"] = high - low
     result["encode_ms_p95"] = np.percentile([r["encode_wall_s"] * 1000 for r in trials], 95)
-    result["e2e_s"] = result["encode_wall_s"] + result["compressed_bytes"] * 8 / (result["bandwidth_mbps"] * 1e6)
+    for rate in (1, 10, 100):
+        result[f"e2e_{rate}mbps_s"] = median(
+            row["encode_wall_s"] + row["compressed_bytes"] / (125_000 * rate) for row in trials
+        )
     return {k: v for k, v in result.items() if k not in metadata_fields}
 
 
@@ -100,6 +108,7 @@ def aggregate_methods(rows):
                    equal_weight_encode_mbs=mean(r["Encode MB/s"] for r in group),
                    pooled_encode_mbs=raw / (1e6 * sum(r["encode_wall_s"] for r in group)),
                    equal_weight_decode_mbs=mean(r["Decode MB/s"] for r in group),
+                   pooled_decode_mbs=raw / (1e6 * sum(r["decode_wall_s"] for r in group)),
                    wins=sum(d < 0 for d in differences), ties=differences.count(0),
                    losses=sum(d > 0 for d in differences))
 
@@ -156,6 +165,7 @@ def _write_report(path, benchmark, ablation, methods):
     lines += [
         "One warm-up and five timed repetitions per method and dataset. Method order is "
         "shuffled each round with a seeded random generator. IQR is P75 − P25. "
+        "Static E2E uses the median of paired encode time and transmission time per trial. "
         "Size and codec counters use the median-size trial. P95 uses linear interpolation across the five encode samples. Raw trials are "
         "published in benchmark_trials.csv. Wins, ties and losses compare compressed bytes "
         "against M2S-CR. Encode intervals bootstrap timing trials within each fixed dataset. Pooled throughput uses total bytes / summed dataset median encode times.", "",

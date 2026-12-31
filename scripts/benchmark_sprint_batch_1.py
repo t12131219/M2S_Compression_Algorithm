@@ -10,28 +10,48 @@ import yaml
 
 from run_benchmark import FIELDS, ROOT, _evaluate, _write_csv
 from m2s_compress import M2SCompressor
-from m2s_compress.codecs.general_codecs import get_codec
+from m2s_compress.codecs.general_codecs import CODEC_REGISTRY
 from m2s_compress.codecs.native_bridge import try_const_rle_encode
 from m2s_compress.datasets import PROCESSED_DIR, benchmark_row_limit, load_dataset
-from m2s_compress.pipeline import _DIRECTORY, _HEADER, _ROWS
-from m2s_compress.router.adaptive_router import CANDIDATES
+from m2s_compress.pipeline import _CHUNK, _DIRECTORY, _HEADER, _ROWS
 from m2s_compress.router.baseline_routers import (
     IoTDBStaticTreeRouter, build_iotdb_training_table, fit_iotdb_tree_lodo,
 )
 
-EDGE_FIELDS = ("mv_edges", "negative_mv_edges")
+EDGE_FIELDS = ("mv_edges", "negative_mv_edges", "negative_mv_wasted_bytes")
 
 
 class EdgeDiagnostic:
     """Compare each emitted MV payload to the smallest univariate candidate."""
 
-    def __init__(self, values):
-        self.values = values
-        self.oracle = {}
-        self.codecs = [get_codec(name) for name in CANDIDATES]
+    def __init__(self, values, chunk_size):
+        self.channels = values.shape[1]
+        chunks = (len(values) + chunk_size - 1) // chunk_size
+        self.oracle = np.full((chunks, self.channels), np.iinfo(np.int64).max)
+        for name in CODEC_REGISTRY:
+            codec = M2SCompressor(chunk_size=chunk_size, enable_mv=False,
+                                  enable_router=False, fixed_codec=name, enable_const_rle=False)
+            frames = codec.iter_encode((values,), self.channels)
+            next(frames)  # stream header
+            for index, frame in enumerate(frames):
+                if len(frame) == _ROWS.size:
+                    break
+                for col in range(self.channels):
+                    *_, parent, _, size = _DIRECTORY.unpack_from(frame, _CHUNK.size + col * _DIRECTORY.size)
+                    if parent != -1:
+                        raise ValueError("expected native v4 root payload")
+                    self.oracle[index, col] = min(self.oracle[index, col], size)
+        for index in range(chunks):
+            part = values[index * chunk_size:(index + 1) * chunk_size]
+            for col in range(self.channels):
+                fast = try_const_rle_encode(part[:, col])
+                if fast is not None:
+                    self.oracle[index, col] = min(self.oracle[index, col], len(fast))
 
     def __call__(self, payload):
-        offset, row, edges, negative = _HEADER.size, 0, 0, 0
+        offset, index, edges, negative, wasted = _HEADER.size, 0, 0, 0, 0
+        if payload[:4] != b"M2S\x04":
+            raise ValueError("edge diagnostic requires native v4 framing")
         while True:
             rows, = _ROWS.unpack_from(payload, offset)
             offset += _ROWS.size
@@ -39,22 +59,18 @@ class EdgeDiagnostic:
                 break
             payload_bytes, = _ROWS.unpack_from(payload, offset)
             offset += _ROWS.size
-            for col in range(self.values.shape[1]):
+            for col in range(self.channels):
                 _, _, _, parent, _, size = _DIRECTORY.unpack_from(payload, offset)
                 offset += _DIRECTORY.size
                 if parent < 0:
                     continue
-                key = row, col
-                if key not in self.oracle:
-                    values = np.ascontiguousarray(self.values[row:row + rows, col])
-                    best = min(len(codec.encode(values)) for codec in self.codecs)
-                    fast = try_const_rle_encode(values)
-                    self.oracle[key] = min(best, len(fast)) if fast is not None else best
                 edges += 1
-                negative += size > self.oracle[key]
+                extra = size - int(self.oracle[index, col])
+                negative += extra > 0
+                wasted += max(0, extra)
             offset += payload_bytes
-            row += rows
-        return dict(zip(EDGE_FIELDS, (edges, negative)))
+            index += 1
+        return dict(zip(EDGE_FIELDS, (edges, negative, wasted)))
 
 
 def write_report(path, runs, batch):
@@ -64,13 +80,13 @@ def write_report(path, runs, batch):
         "Macro CR and mean bpv are arithmetic means across the configured datasets. Pooled CR uses "
         "total raw and compressed bytes. Encode MB/s is the arithmetic mean of per-dataset "
         "wall-clock throughput. Negative-gain edges emitted a strictly larger payload "
-        "than the smallest of the nine router candidates and the eligible constant/RLE fast path. "
+        "than the smallest of twelve canonical native v4 root payloads and the eligible constant/RLE fast path. "
         "Oracle encoding runs outside the timed measurements.", "",
         "OfflineTree-Standard-LODO was retrained on the current features with one dataset held out per run. "
         "It uses the gain-driven forest and routes all root columns through the tree. "
         "ALP and Zstd are fixed univariate baselines.", "",
-        "| Method | Macro CR | Pooled CR | Mean bpv | Traffic CR | JenaClimate CR | ElectricityLD CR | Negative MV edges | Encode MB/s | Decode MB/s |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| Method | Macro CR | Pooled CR | Mean bpv | Traffic CR | JenaClimate CR | ElectricityLD CR | Negative MV edges | Wasted bytes | Encode MB/s | Decode MB/s |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for group in runs:
         raw = sum(int(r["raw_bytes"]) for r in group)
@@ -82,7 +98,7 @@ def write_report(path, runs, batch):
         lines.append(
             f"| {group[0]['method']} | {mean(ratios.values()):.9f} | {raw / compressed:.9f} | "
             f"{mean(float(r['Bits/val']) for r in group):.9f} | {ratios['Traffic']:.9f} | "
-            f"{ratios['JenaClimate']:.9f} | {ratios['ElectricityLD']:.9f} | {rate} | "
+            f"{ratios['JenaClimate']:.9f} | {ratios['ElectricityLD']:.9f} | {rate} | {sum(int(r['negative_mv_wasted_bytes']) for r in group):,} | "
             f"{mean(float(r['Encode MB/s']) for r in group):.6f} | "
             f"{mean(float(r['Decode MB/s']) for r in group):.6f} |"
         )
@@ -130,7 +146,7 @@ def main():
             ("ALP", {"enable_mv": False, "enable_router": False, "fixed_codec": "alp"}, 10.),
             ("Zstd", {"enable_mv": False, "enable_router": False, "fixed_codec": "zstd"}, 10.),
         ]
-        diagnostic = EdgeDiagnostic(values)
+        diagnostic = EdgeDiagnostic(values, chunk_size)
         for method, options, bandwidth in methods:
             codec = M2SCompressor(chunk_size=chunk_size, bandwidth_mbps=bandwidth, **options)
             row = _evaluate(name, method, values, codec, bandwidth, diagnostic)
