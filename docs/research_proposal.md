@@ -45,10 +45,10 @@ Incoming Multivariate Chunk X (N x M float64)
 │ Module 2: Distribution + Network Dual-Aware Codec Router    │
 │  1. O(S) Micro-features: decimal_fit, repeat_rate,          │
 │     xor_lz, diff_bitwidth, byte_entropy                     │
-│  2. Candidate Pool: {ALP, CamelLite, Chimp128, Elf,         │
-│     Gorilla, Shuffle+LZ4, Shuffle+Zstd}                     │
-│  3. Hybrid Decision-Tree Cold-Start + Online LinUCB Bandit  │
-│     minimizing E2E Cost = T_enc + S_comp / B_net            │
+│  2. Candidate Pool: {ALP, Chimp128, Patas, Elf, Gorilla,    │
+│     Zstd, LZ4, Shuffle+LZ4, Shuffle+Zstd} + Constant/RLE    │
+│  3. Decoupled Dual-Predictor (s_a(x), t_a(x)) + ColumnCache │
+│     + Chunk-Level Dual-Cost MV Bypass Gate (E2E mode)       │
 └─────────────────────────────────────────────────────────────┘
         │
         ▼
@@ -64,7 +64,7 @@ Self-Describing Lossless Bitstream (Chunk Header + Channel Payloads)
 - **有界深度最大生成森林（Bounded-Depth MSF）**：
   - 仅保留 $|r_{ij}| \ge \tau_{\text{corr}}$（默认 $\tau_{\text{corr}}=0.75$）的边。
   - 在每个连通分量中选取加权度最高（或预测总残差方差最小）的通道作为**主通道（Anchor）**，其余作为**从通道（Dependent）**，强制树深度 $\le 1$（星型分组）或 $\le 2$。
-  - **系统优势**：限制树深度 $\le 1$ 使解码端在恢复主通道后，所有从通道可**完全并行解码**，同时支持时序数据库的**单列点查**（读取任意从列最多只需多读 1 个主列，I/O 放大严格有界为 $\le 2\times$）。
+  - **系统优势**：限制树深度 $\le 1$ 使解码端在恢复主通道后，所有从通道可**完全并行解码**，同时配合 `M2S\x04` $O(1)$ 列偏移目录支持时序数据库的**选择性单列解码**（每块最多解码 $D+1$ 个列 payload，当 $D=1$ 时严格 $\le 2$ 个列 payload；注意这是解码列数上界而非无条件物理字节 $\le 2\times$ 保证）。
 
 #### (2) 关键难点攻克：IEEE-754 严格按位无损的跨通道残差编码
 直接在浮点数域计算 $r_t = y_t - (\hat{\alpha} x_t + \hat{\beta})$ 并不能保证按位无损，因为 IEEE-754 浮点加减存在舍入误差，往往出现 $\text{fl}(\text{fl}(\hat{\alpha} x_t + \hat{\beta}) + r_t) \ne y_t$。为此，M2S-Compress 提出双路径**严格双射（Bijective）无损残差变换**：
@@ -80,12 +80,12 @@ Self-Describing Lossless Bitstream (Chunk Header + Channel Payloads)
    - $\phi$ 对所有有限浮点数严格单调保序，且逆映射 $\phi^{-1}$ 仅需 2 条位指令（可精确还原 `-0.0`、次正规数、Inf、NaN 的原始比特）。
    - 用量化后的线性预测器计算浮点预测值 $\hat{y}_t = \text{fl}(\hat{\alpha} x_t + \hat{\beta})$（要求预测器参数 $\hat{\alpha}, \hat{\beta}$ 按原始 IEEE-754 位模式写入 Chunk Header，确保编解码端计算同一 $\hat{y}_t$），再在模 $2^{64}$ 整数环上计算残差：
      $$R_t = (\phi(\text{bits}(y_t)) - \phi(\text{bits}(\hat{y}_t))) \bmod 2^{64}$$
-   - 解码只需 $\text{bits}(y_t) = \phi^{-1}((\phi(\text{bits}(\hat{y}_t)) + R_t) \bmod 2^{64})$。当预测准确时，$R_t$ 在有符号 64 位整数中绝对值极小（高 40~55 位全 0 或全 1），经 ZigZag 编码或直接送入 XOR / Byte-Shuffle 编码器后压缩率大幅提升，同时**数学上 100% 保证按位无损**。
+   - 解码只需 $\text{bits}(y_t) = \phi^{-1}((\phi(\text{bits}(\hat{y}_t)) + R_t) \bmod 2^{64})$（编译期强制 `-fno-fast-math -ffp-contract=off` 保证严格 IEEE-754 顺序乘加一致）。针对高精度物理场，残差后端支持 **5 种无损打包模式（Modes 0–4：`FOR`、`128-MiniBlock-FOR`、`Delta+MiniBlock-FOR`、`Byte-Shuffle+Zstd`、`2D Spatio-Temporal Delta+Byte-Shuffle+Zstd`）**，在真实 Argonne National Lab `SDRBench` 原生 `float64` 数据上达到 28.6%–82.8% Path B 激活率并保持 **100% 按位无损**。
 
 #### (3) 工况漂移检测与自动退化机制（Drift-Aware Hysteresis Fallback）
 边缘设备常发生传感器故障、切换运行工况或突发阶跃导致通道失相关。M2S-Compress 在 Chunk 级执行两层门控：
 - **第一层（相关性门控）**：抽样 $|r_{p,c}| < \tau_{\text{corr}}$ 时直接跳过残差计算，零额外开销退化为单通道。
-- **第二层（残差增益滞回门控）**：仅在抽样残差的估计位宽（如 ZigZag 残差平均有效位数）显著低于单通道一阶差分位宽（带滞回阈值 $\delta$ 并计入 16~24 字节预测器元数据开销）时才启用跨通道模式；否则自动置 `mode = UNIVARIATE`，保证最坏情况下压缩率**不劣于单通道基线**。
+- **第二层（残差增益滞回门控）**：仅在抽样残差的预计净节省字节显著高于单通道草图基线（带滞回阈值 $\delta$ 并计入预测器元数据开销）时才启用跨通道模式；否则自动回退为单通道（经验性退化保护，将负收益跨列边压低至 `5.06%`）。
 
 ---
 
@@ -107,9 +107,9 @@ $$\mathcal{L}(a \mid \mathbf{f}_k, B) = T_{\text{enc}}(a) + \frac{S_{\text{comp}
 - 当 $B$ 很小（如 NB-IoT $1\,\text{Mbps} \approx 0.125\,\text{MB/s}$），$\frac{S_{\text{comp}}}{B}$ 占绝对主导，路由器自动偏好高压缩率算法（如 MV-Residual + ALP / Shuffle+Zstd）。
 - 当 $B$ 很大（如局域网 $100\,\text{Mbps} \approx 12.5\,\text{MB/s}$），编码 CPU 耗时 $T_{\text{enc}}$ 权重上升，路由器自动切换至高吞吐算法（如 MV-Residual + ALP / Chimp128 / Shuffle+LZ4）。
 
-#### (3) 冷启动先验 + 在线 Contextual Bandit（LinUCB）
-- **冷启动先验（Lightweight Rule / Decision Tree Prior）**：利用特征物理含义构建极浅决策规则（推理 $<5\,\mu\text{s}$），避免纯在线探索初期的剧烈性能抖动。
-- **在线上下文老虎机（Discounted LinUCB）**：将特征向量与网络倒数带宽特征拼接为上下文 $\mathbf{z}_k = [\mathbf{f}_k, \log(1 + 1/B), 1]$，为每个候选编码器 $a$ 维护轻量线性岭回归参数 $(A_a, \mathbf{b}_a)$（维度仅 $d=8$，矩阵求逆仅 $8\times 8$），并引入遗忘因子 $\gamma \in (0.95, 0.995)$ 以适应边缘端 CPU 负载波动或长期工况漂移。
+#### (3) 解耦双预测器 + 列级缓存 + 块级 MV Bypass 门控
+- **解耦大小/时延线性预测器（Decoupled Dual-Predictor）**：为每个候选编码器 $a$ 共享 $8\times 8$ 逆协方差阵并分别在线拟合压缩率预测器 $\hat{s}_a(\mathbf{x})$ 与编码时延预测器 $\hat{t}_a(\mathbf{x})$（按 Chunk 粒度遗忘 $\gamma = 0.99$，配合 `ColumnCache` 将原生 C++ 路由耗时降至 `0.223 μs/col`）；带宽跳变时无需遗忘历史压缩率，直接按 $\hat{s}_a(\mathbf{x}) + (B/8)\cdot\hat{t}_a(\mathbf{x})$ 实时重定价（无带宽饱和项）。
+- **块级双代价 `MV Bypass` 门控（E2E 模式）**：在线跟踪包含建图与残差自开销的 `MV-Active` 与 `MV-Bypass` 两种块级真实成本，高带宽宽表场景自动跳过相关性建图与残差编码（在 500–1000 Mbps 的 862 维 `Traffic` 上带来 `2.48×–2.53×` E2E 加速），带宽回落或分布漂移时自动恢复 MV 编码。
 
 ---
 
@@ -126,8 +126,9 @@ $$\mathcal{L}(a \mid \mathbf{f}_k, B) = T_{\text{enc}}(a) + \frac{S_{\text{comp}
 | **SyntheticDrift** | 合成工况漂移基准 | 16 | 明确划分 4 个阶段：强相关平滑 $\to$ 相关性断裂/阶跃 $\to$ 高噪白噪声 $\to$ 周期回归，用于量化漂移退化与路由响应 |
 
 ### 3.2 对比基线（Baselines）
-- **专用浮点流式压缩**：Gorilla、Chimp、Chimp128、Elf、ALP、Camel-Lite（整数/小数分离思想实现）。
-- **通用压缩及其列式增强**：LZ4、Zstd、Byte-Shuffle + LZ4、Byte-Shuffle + Zstd。
+- **专用浮点流式压缩（原生 C/C++ 上游实现）**：Gorilla、Chimp、Chimp128、Patas（DuckDB/ALP 官方内核）、Elf（VLDB'23 1:1 C++17 移植）、ALP（cwida/ALP 官方完整实现）、FPZIP（LLNL 官方实现）。
+- **通用压缩及其列式增强**：LZ4、Zstd、Byte-Shuffle + LZ4、Byte-Shuffle + Zstd、Delta + Byte-Shuffle + Zstd。
+- **路由与跨列对照基线（显式标注复现口径）**：`OfflineTree-Balanced-GroupLODO`（家族留出离线决策树）、`Sample-and-Select`（草图试编码）、`AdaEdge-inspired UCB`、`Static-CrossColumn-ALP`（静态首块冻结跨列编码）。
 - **M2S-Compress 变体（消融对照）**：
   - `M2S-Uni-Router`：关闭多变量参考编码，仅开启分布+网络自适应路由。
   - `M2S-MV-Fixed(ALP / ShuffleZstd)`：开启多变量残差编码，但后端固定单一编码器。
@@ -147,7 +148,6 @@ $$\mathcal{L}(a \mid \mathbf{f}_k, B) = T_{\text{enc}}(a) + \frac{S_{\text{comp}
 
 - **投 VLDB / SIGMOD / ICDE（数据库系统向）**：
   - 强调与列存/TSDB（如 Apache IoTDB、DuckDB、Parquet）的 Chunk/RowGroup 布局融合；
-  - 重点突出 **Bounded-Depth Anchor Forest** 带来的**有界单列随机读放大（$\le 2\times$）** 以及基于路径 A 的 **SIMD 向量化解码** 与 **压缩域过滤/聚合下推**；
-  - 补全与官方 C++ ALP、Java Elf+/Camel 的全量 UCR + IoTDB 数据集压测。
+  - 重点突出 **Bounded-Depth Anchor Forest** 带来的**有界单列解码列数（$\le D+1$，配合 `M2S\x04` $O(1)$ 列偏移目录实现 690× 整列扫描加速与 `Q1–Q7` 算子级优势）**、**1–16 核无 GIL 并发扩展**以及在 **15 个多变量基准 + 36 个单变量 Chimp/Elf/ALP 集合 + 4 个真实 `SDRBench` 双精度数据集** 上的全量压测。
 - **投 IEEE IoT-J / TPDS / TKDE（边缘计算与数据挖掘向）**：
   - 强调真实边缘异构硬件（如 Raspberry Pi / ARM Cortex-A / Jetson CPU）上的能耗（Joules/MB）与实时带宽波动（4G/5G/LoRa trace）下的在线 Bandit 路由收敛性证明（Regret Bound）。
