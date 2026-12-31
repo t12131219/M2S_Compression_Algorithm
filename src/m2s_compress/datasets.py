@@ -28,6 +28,9 @@ RAW_FILES = {
     "AirQualityUCI": "AirQualityUCI.csv",
     "BeijingAirQuality": "Beijing_air_quality_Aotizhongxin.csv",
     "JenaClimate": "jena_climate_2009_2016.csv",
+    "UCIHydraulic": "uci_hydraulic.csv",
+    "UCIGasDrift": "uci_gas_drift.csv",
+    "UCIHARInertial": "uci_har_inertial.csv",
 }
 DATASETS = (*RAW_FILES, "SyntheticDrift")
 # Standardized channel counts for the supplied datasets.
@@ -35,6 +38,7 @@ _CHANNEL_COUNTS = {
     "ETTh1": 7, "ETTm1": 7, "ETTh2": 7, "ETTm2": 7,
     "AppliancesEnergy": 28, "AirQualityUCI": 13, "BeijingAirQuality": 11,
     "JenaClimate": 14, "SyntheticDrift": 16, "Weather": 21, "ExchangeRate": 8,
+    "UCIHydraulic": 17, "UCIGasDrift": 128, "UCIHARInertial": 9,
     "NationalIllness": 7, "Electricity": 321, "Traffic": 862, "ElectricityLD": 370,
 }
 _METADATA = {"", "date", "datetime", "time", "timestamp", "year", "month", "day",
@@ -158,6 +162,10 @@ def load_dataset(name, *, raw_dir=RAW_DIR, cache_dir=PROCESSED_DIR, seed=42, max
         unpacked = Path(raw_dir).parent / "tmp" / "electricityloaddiagrams20112014" / path.name
         if unpacked.is_file():
             path = unpacked
+        elif Path(raw_dir) == RAW_DIR:
+            staged = ROOT.parent / "datasets" / "tmp" / "electricityloaddiagrams20112014" / path.name
+            if staged.is_file():
+                path = staged
     loader = _load_electricity_ld if name == "ElectricityLD" else (
         lambda source, limit: _load_csv(source, name, limit)
     )

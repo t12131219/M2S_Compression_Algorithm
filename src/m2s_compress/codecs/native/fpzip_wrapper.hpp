@@ -11,14 +11,15 @@ using Writer = std::unique_ptr<FPZ, decltype(&fpzip_write_close)>;
 
 constexpr size_t max_count = (1u << 29) - 2;  // Keep upstream Front dimensions in range.
 
-inline bool read_header(FPZ* stream, size_t n) {
+inline bool read_header(FPZ* stream, size_t cols, size_t rows) {
     return stream && fpzip_read_header(stream) && stream->type == FPZIP_TYPE_DOUBLE &&
-           stream->prec == 0 && size_t(stream->nx) == n &&
-           stream->ny == 1 && stream->nz == 1 && stream->nf == 1;
+           stream->prec == 0 && size_t(stream->nx) == cols &&
+           size_t(stream->ny) == rows && stream->nz == 1 && stream->nf == 1;
 }
 
-inline void fpzip_encode(BitWriter& out, const U* input, size_t n) {
-    require(n <= (std::numeric_limits<size_t>::max() - 1) / sizeof(U));
+inline void fpzip_encode(BitWriter& out, const U* input, size_t cols, size_t rows = 1) {
+    require(!cols || rows <= (SIZE_MAX - 65) / sizeof(U) / cols);
+    const size_t n = rows * cols;
     const size_t raw_size = n * sizeof(U);
     // The upstream integer predictor maps the binary64 words bijectively.
     if (n && n <= max_count) {
@@ -30,8 +31,9 @@ inline void fpzip_encode(BitWriter& out, const U* input, size_t n) {
         if (stream) {
             stream->type = FPZIP_TYPE_DOUBLE;
             stream->prec = 0;
-            stream->nx = int(n);
-            stream->ny = stream->nz = stream->nf = 1;
+            stream->nx = int(cols);
+            stream->ny = int(rows);
+            stream->nz = stream->nf = 1;
             size_t size = fpzip_write_header(stream.get()) ? fpzip_write(stream.get(), values.data()) : 0;
             if (size) {
                 out.data[0] = 1;
@@ -44,8 +46,9 @@ inline void fpzip_encode(BitWriter& out, const U* input, size_t n) {
     if (n) out.put_bytes(input, raw_size);
 }
 
-inline void fpzip_decode(const uint8_t* input, size_t length, U* output, size_t n) {
-    require(length > 0 && n <= std::numeric_limits<size_t>::max() / sizeof(U));
+inline void fpzip_decode(const uint8_t* input, size_t length, U* output, size_t cols, size_t rows = 1) {
+    require(length > 0 && (!cols || rows <= SIZE_MAX / sizeof(U) / cols));
+    const size_t n = rows * cols;
     const size_t raw_size = n * sizeof(U);
     if (input[0] == 0) {
         require(length - 1 == raw_size);
@@ -60,7 +63,7 @@ inline void fpzip_decode(const uint8_t* input, size_t length, U* output, size_t 
     require(bool(file));
     std::vector<double> values(n);
     Reader stream(fpzip_read_from_file(file.get()), fpzip_read_close);
-    require(read_header(stream.get(), n));
+    require(read_header(stream.get(), cols, rows));
     require(fpzip_read(stream.get(), values.data()) == length - 1);
     std::memcpy(output, values.data(), raw_size);
 }

@@ -13,7 +13,11 @@ using Clock = std::chrono::steady_clock;
 struct Stats {
     double wall_s = 0;
     uint64_t cycles = 0, bytes_read = 0, cols_decoded = 0, chunks_skipped = 0, rows_matched = 0;
-    uint64_t chunks_pruned_zonemap = 0, chunks_skipped_target = 0, pread_bytes = 0, pread_calls = 0;
+    uint64_t chunks_pruned_zonemap = 0, chunks_without_target_request = 0;
+    uint64_t chunks_target_already_decoded_as_ancestor = 0, pread_bytes = 0, pread_calls = 0;
+    uint64_t chunks_target_payload_actually_avoided() const {
+        return chunks_without_target_request - chunks_target_already_decoded_as_ancestor;
+    }
     uint64_t cache_resident_pages = 0, cache_total_pages = 0;
     void add(const Stats& other) {
         cycles += other.cycles;
@@ -22,7 +26,8 @@ struct Stats {
         chunks_skipped += other.chunks_skipped;
         rows_matched += other.rows_matched;
         chunks_pruned_zonemap += other.chunks_pruned_zonemap;
-        chunks_skipped_target += other.chunks_skipped_target;
+        chunks_without_target_request += other.chunks_without_target_request;
+        chunks_target_already_decoded_as_ancestor += other.chunks_target_already_decoded_as_ancestor;
         pread_bytes += other.pread_bytes;
         pread_calls += other.pread_calls;
     }
@@ -145,6 +150,8 @@ public:
         : frame(source), values(single ? 0 : frame.cols), state(values.size()),
           stats(counters), reuse(share), sparse(single) {}
 
+    bool decoded(size_t col) const { return !sparse && state[col] == 2; }
+
     const double* get(size_t col) {
         require(col < frame.cols);
         if (sparse) return get_sparse(col);
@@ -182,6 +189,7 @@ struct RawColumns {
     const Slice& slice;
     Stats& stats;
     RawColumns(const Slice& slice, size_t, Stats& stats, bool, bool = false) : slice(slice), stats(stats) {}
+    bool decoded(size_t) const { return false; }
     const double* data(size_t col) const {
         return reinterpret_cast<const double*>(slice.data) + col * slice.rows;
     }
@@ -255,7 +263,8 @@ void filter_chunk(Columns& cache, size_t rows, size_t predicate, size_t target, 
     }
     if (matches.empty()) {
         ++stats.chunks_skipped;
-        ++stats.chunks_skipped_target;
+        ++stats.chunks_without_target_request;
+        stats.chunks_target_already_decoded_as_ancestor += predicate == target || cache.decoded(target);
         return;
     }
     stats.rows_matched += matches.size();

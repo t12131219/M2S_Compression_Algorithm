@@ -159,7 +159,8 @@ inline double shared_correlation(const double* x, const double* y, U shared) {
 
 struct SketchEdge { int32_t channel; double weight; };
 struct BestNeighbors {
-    std::array<SketchEdge, neighbor_limit> edges;
+    std::vector<SketchEdge> edges;
+    explicit BestNeighbors(size_t budget) : edges(budget) {}
     size_t size = 0;
 
     static bool better(SketchEdge a, SketchEdge b) {
@@ -432,7 +433,9 @@ inline void build_corr_forest(const double* chunk, size_t rows, size_t cols,
                               double threshold, double delta, bool fallback,
                               const int32_t* previous, const double* features, int32_t* parents,
                               int max_depth, bool allow_zstd_residual = true,
-                              bool reuse_forest = false) {
+                              bool reuse_forest = false, size_t top_k = neighbor_limit,
+                              bool* reused = nullptr) {
+    if (reused) *reused = false;
     if (!cols) return;
     std::fill_n(parents, cols, -1);
     if (rows < 2 || cols < 2) return;
@@ -506,7 +509,6 @@ inline void build_corr_forest(const double* chunk, size_t rows, size_t cols,
 
     std::vector<std::vector<SketchEdge>> targets(cols);
     std::vector<std::vector<int32_t>> incoming(cols);
-    std::vector<BestNeighbors> candidates(cols > neighbor_limit ? cols : 0);
     auto edge_gain = [&](size_t anchor, size_t target, double correlation) {
         if (correlation <= 0 || correlation < threshold) return 0.;
         double gain = correlation;
@@ -542,8 +544,16 @@ inline void build_corr_forest(const double* chunk, size_t rows, size_t cols,
                 ++retained;
             }
         }
-        if (active && retained * 100 >= active * 85) return;
+        if (active && retained * 100 >= active * 85) {
+            if (reused) *reused = true;
+            return;
+        }
         std::fill_n(parents, cols, -1);
+    }
+    std::vector<BestNeighbors> candidates;
+    if (top_k && top_k < cols) {
+        candidates.reserve(cols);
+        for (size_t j = 0; j < cols; ++j) candidates.emplace_back(top_k);
     }
     auto add_edge = [&](size_t anchor, size_t target, double correlation) {
         double gain = edge_gain(anchor, target, correlation);
@@ -574,7 +584,7 @@ inline void build_corr_forest(const double* chunk, size_t rows, size_t cols,
             double weight = live_correlation(prior, target);
             if (weight > 0 && weight >= threshold) {
                 // Reserve a slot for a qualifying previous parent, keeping the same budget.
-                if (shortlist.size == neighbor_limit) shortlist.edges.front() = {prior, weight};
+                if (shortlist.size == top_k) shortlist.edges.front() = {prior, weight};
                 else {
                     *end = {prior, weight};
                     ++end;

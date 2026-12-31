@@ -1311,3 +1311,102 @@ def test_file_queries_bitexact_and_pread_counts(tmp_path, layout):
         assert stats.pread_calls == 8 and stats.pread_bytes == 8 + 3*16 + 4
     else:
         assert stats.chunks_skipped_target == 3 and stats.chunks_pruned_zonemap == 0
+
+
+@pytest.mark.parametrize("special", [False, True])
+def test_fpzip2d_bitexact(special):
+    from m2s_compress.codecs.native_bridge import fpzip2d_decode, fpzip2d_encode
+
+    axis = np.arange(512, dtype=np.float64)
+    values = (axis[:, None] + np.arange(8) / 8) / 32
+    if special:
+        values.view(np.uint64).flat[100:100 + len(SPECIAL_WORDS)] = SPECIAL_WORDS
+    payload = fpzip2d_encode(values)
+    assert payload[0] == 1
+    _equal(values, fpzip2d_decode(payload, *values.shape))
+    with pytest.raises(ValueError):
+        fpzip2d_decode(payload, *values.shape[::-1])
+
+
+def test_q5_empty_filter_with_decoded_target_ancestor(tmp_path):
+    anchor = np.arange(64, dtype=float)
+    values = np.column_stack((anchor, anchor * 2))
+    codec = M2SCompressor(enable_fallback=False, enable_router=False)
+    payload = codec.encode(values)
+    stream = NativeQueryStream(payload)
+    np.testing.assert_array_equal(stream.chunk_info(0, parents=True)[2], [-1, 0])
+    path = tmp_path / "ancestor.m2s"
+    path.write_bytes(payload)
+    for source in (stream, NativeFileQueryStream(path, *values.shape)):
+        for target in (0, 1):
+            result, stats = source.filter_sum(1, target, 150.)
+            assert result == 0
+            assert stats.cols_decoded == 2
+            assert stats.chunks_pruned_zonemap == 0
+            assert stats.chunks_without_target_request == 1
+            assert stats.chunks_target_already_decoded_as_ancestor == 1
+            assert stats.chunks_target_payload_actually_avoided == 0
+
+
+@pytest.mark.parametrize("options", [
+    dict(enable_mv=False, enable_router=False, fixed_codec="alp"),
+    dict(enable_mv=False, enable_router=False, fixed_codec="zstd"),
+    dict(enable_mv=False),
+    dict(max_depth=1),
+    dict(max_depth=0),
+], ids=["ALP", "Zstd", "Uni", "Star", "MST"])
+def test_equivalent_zone_map_formats(tmp_path, options):
+    n = 64
+    axis = np.arange(4 * n, dtype=float)
+    values = np.column_stack((axis, axis * 2, axis + .25))
+    values[15, 2] = -0.
+    codec = M2SCompressor(chunk_size=n, **options)
+    plain = codec.encode(values)
+    payload = M2SCompressor(chunk_size=n, enable_zone_map=True, **options).encode(values)
+    assert payload[:4] == b"M2S\x05"
+    assert len(payload) - len(plain) == 4 * values.shape[1] * 8
+    path = tmp_path / "zones.m2s"
+    path.write_bytes(payload)
+    expected = sum(map(float, values[values[:, 1] > 280., 2]))
+    for source in (NativeQueryStream(payload), NativeFileQueryStream(path, *values.shape)):
+        _equal(values.T, source.scan_cols([0, 1, 2])[0])
+        result, stats = source.filter_sum(1, 2, 280.)
+        assert result == expected
+        assert stats.chunks_pruned_zonemap == 2
+        assert stats.chunks_without_target_request == 0
+
+
+@pytest.mark.parametrize("top_k", [0, 8, 16, 32])
+@pytest.mark.parametrize("reuse_forest", [0, 1, 2])
+def test_native_causal_controls_lossless(top_k, reuse_forest):
+    n = 64
+    rng = np.random.default_rng(3)
+    anchor = rng.integers(0, 3000, size=n) / 4
+    chunk = anchor[:, None] + np.arange(40) * .5
+    values = np.tile(chunk, (9, 1))
+    codec = M2SCompressor(chunk_size=n, top_k=top_k, reuse_forest=reuse_forest, enable_fallback=False)
+    payload = codec.encode(values)
+    _equal(values, codec.decode(payload))
+    reused, rebuilt = (codec.stats[k] for k in ("forest_reused_chunks", "forest_rebuilt_chunks"))
+    assert reused + rebuilt == 9
+    assert reused == (7 if reuse_forest == 1 else 0)
+    for warm_start in (0, 1):
+        parallel, _ = encode_parallel(values, codec, 4, warm_start=warm_start)
+        _equal(values, NativeQueryStream(parallel).decode_parallel(4)[0])
+
+
+@pytest.mark.parametrize(("name", "shape"), [
+    ("UCIHydraulic", (132300, 17)),
+    ("UCIGasDrift", (13910, 128)),
+    ("UCIHARInertial", (659136, 9)),
+])
+def test_new_uci_full_dataset_roundtrip(name, shape):
+    from m2s_compress.datasets import RAW_DIR, RAW_FILES, benchmark_row_limit
+
+    if not (RAW_DIR / RAW_FILES[name]).is_file():
+        pytest.skip("raw CSV is missing")
+    assert benchmark_row_limit(name, dict(max_rows_per_dataset=None, max_cells_per_dataset=None)) is None
+    values = load_dataset(name, cache_dir=None)
+    assert values.shape == shape
+    codec = M2SCompressor()
+    _equal(values, NativeQueryStream(codec.encode(values)).decode_parallel(4)[0])

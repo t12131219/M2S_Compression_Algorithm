@@ -240,12 +240,12 @@ struct ChunkFrame {
 struct EngineConfig {
     size_t cols;
     double bandwidth, threshold, delta;
-    int depth, fixed_tag, mv, fallback, routing, static_graph, path_a_only, const_rle, e2e, mode, cache, mv_bypass, zone_map, reuse_forest;
+    int depth, fixed_tag, mv, fallback, routing, static_graph, path_a_only, const_rle, e2e, mode, cache, mv_bypass, zone_map, reuse_forest = 1, top_k = 16;
 };
 struct EngineStats {
     double sketch_s, mv_s, route_s, encode_s, mv_edge_activation_ratio;
     double graph_s, fit_s, pack_s;
-    uint64_t counts[15];
+    uint64_t counts[15], forest_reused_chunks, forest_rebuilt_chunks;
     int mv_bypassed;
 };
 
@@ -363,7 +363,7 @@ struct NativeChunkEngine {
         auto start = Clock::now();
         transposed.resize(cols * rows);
         transpose_words(reinterpret_cast<const U*>(input), transposed.data(), rows, cols);
-        bool frozen = config.static_graph && !previous.empty();
+        bool frozen = config.static_graph && config.reuse_forest == 1 && !previous.empty();
         bool gated = config.mv && config.mv_bypass && config.e2e && cols >= 2;
         if (gated || config.routing || (config.mv && (!frozen || !config.path_a_only))) {
             features.resize(cols * feature_count);
@@ -373,7 +373,7 @@ struct NativeChunkEngine {
         start = Clock::now();
         parents.assign(cols, -1);
         ChunkModeCost::Features mean{};
-        const bool reuse_forest = config.reuse_forest && config.mv && cols >= 32 && !frozen;
+        const bool reuse_forest = config.reuse_forest == 1 && config.mv && cols >= 32 && !frozen;
         if (gated || reuse_forest) {
             for (size_t k = 0; k < mean.size(); ++k) {
                 for (size_t j = 0; j < cols; ++j) mean[k] += features[k * cols + j];
@@ -382,7 +382,10 @@ struct NativeChunkEngine {
             if (gated) stats.mv_bypassed = should_bypass(mean);
         }
         const bool zstd_residual = !router.e2e || router.bandwidth <= 50.;
-        if (!stats.mv_bypassed && frozen) parents = previous;
+        if (!stats.mv_bypassed && frozen) {
+            parents = previous;
+            stats.forest_reused_chunks = 1;
+        }
         else if (config.mv && !stats.mv_bypassed) {
             auto graph_start = Clock::now();
             double drift = 0;
@@ -390,9 +393,13 @@ struct NativeChunkEngine {
                 for (size_t k = 0; k < mean.size(); ++k) drift += std::abs(mean[k] - graph_mean[k]);
             const bool verify = reuse_forest && last_graph_chunk && last_graph_chunk + 1 == chunk_index &&
                                 chunk_index % 8 != 1 && drift < .12;
+            bool reused = false;
             build_corr_forest(input, rows, cols, config.threshold, config.delta, config.fallback,
-                              previous.empty() ? nullptr : previous.data(), features.data(), parents.data(),
-                              config.depth, zstd_residual, verify);
+                              !config.reuse_forest || previous.empty() ? nullptr : previous.data(),
+                              features.data(), parents.data(), config.depth, zstd_residual, verify,
+                              config.top_k, &reused);
+            stats.forest_reused_chunks = reused;
+            stats.forest_rebuilt_chunks = !reused;
             graph_mean = mean;
             last_graph_chunk = chunk_index;
             stats.graph_s = elapsed(graph_start);

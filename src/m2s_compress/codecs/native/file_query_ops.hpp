@@ -158,6 +158,7 @@ void file_filter(const QueryFile& file, size_t size, size_t rows, size_t cols, s
             Stats& stats;
             std::vector<double> values;
             size_t first_offset = 0, rows = 0;
+            bool decoded(size_t) const { return false; }
             const double* get(size_t col) {
                 values.resize(rows);
                 file.read(values.data(), rows * 8, first_offset + col * rows * 8, stats);

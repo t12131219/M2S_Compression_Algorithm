@@ -122,6 +122,21 @@ extern "C" int m2s_##name##_decode(const uint8_t* input, size_t length, const U*
 MULTIVARIATE(mv_a)
 MULTIVARIATE(mv_b)
 
+extern "C" int m2s_fpzip2d_encode(const U* input, size_t rows, size_t cols,
+                                  uint8_t** out, size_t* length) noexcept {
+    return encode_buffer(out, length, [&](BitWriter& stream) {
+        fpzip::fpzip_encode(stream, input, cols, rows);
+    });
+}
+
+extern "C" int m2s_fpzip2d_decode(const uint8_t* input, size_t length, U* out,
+                                  size_t rows, size_t cols) noexcept {
+    try {
+        fpzip::fpzip_decode(input, length, out, cols, rows);
+        return 0;
+    } catch (...) { return -1; }
+}
+
 extern "C" void m2s_free(void* address) { std::free(address); }
 
 extern "C" void m2s_extract_chunk_features(const double* chunk, size_t rows, size_t cols,
@@ -424,7 +439,7 @@ FILE_QUERY_OPERATORS(raw_file_query, true)
 #undef FILE_QUERY_OPERATORS
 
 extern "C" int m2s_encode_parallel(const EngineConfig* config, const double* input, size_t rows,
-        size_t chunk_rows, int threads, uint8_t** output, size_t* length, q::Stats* stats) noexcept {
+        size_t chunk_rows, int threads, int warm_start, uint8_t** output, size_t* length, q::Stats* stats) noexcept {
     *output = nullptr;
     *length = 0;
     return q::timed(stats, [&](q::Stats& counters) {
@@ -432,19 +447,22 @@ extern "C" int m2s_encode_parallel(const EngineConfig* config, const double* inp
                 (!config->cols || rows <= SIZE_MAX / 8 / config->cols));
         size_t chunks = rows / chunk_rows + bool(rows % chunk_rows);
         std::vector<std::vector<uint8_t>> frames(chunks);
-        const size_t warm_chunks = threads > 1 && chunks > 1 ? 1 : 0;
+        // Reserve chunk zero in both modes so the worker boundaries stay fixed.
+        const size_t seed_chunks = threads > 1 && chunks > 1 ? 1 : 0;
+        const bool seed_workers = warm_start && seed_chunks;
         NativeChunkEngine warm(*config);
-        if (warm_chunks) {
-            auto warm_start = q::ticks();
+        if (seed_workers) {
+            auto warm_begin = q::ticks();
             warm.encode(input, chunk_rows);
             frames[0] = std::move(warm.frame);
-            counters.cycles += q::ticks() - warm_start;
+            counters.cycles += q::ticks() - warm_begin;
         }
-        q::parallel(chunks - warm_chunks, threads, counters, [&](size_t first, size_t end, q::Stats&) {
+        q::parallel(chunks - seed_chunks, threads, counters, [&](size_t first, size_t end, q::Stats&) {
             if (first == end) return;
             NativeChunkEngine engine(*config);
-            if (warm_chunks) engine.inherit(warm);
-            for (size_t i = first + warm_chunks; i < end + warm_chunks; ++i) {
+            if (seed_workers) engine.inherit(warm);
+            const size_t begin = !seed_workers && first == 0 ? 0 : first + seed_chunks;
+            for (size_t i = begin; i < end + seed_chunks; ++i) {
                 size_t start = i * chunk_rows;
                 engine.encode(input + start * config->cols, std::min(chunk_rows, rows - start), i + 1);
                 frames[i] = engine.frame;

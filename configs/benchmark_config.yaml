@@ -1,7 +1,7 @@
 # M2S-Compress Benchmark Configuration
 chunk_size: 1024
-max_rows_per_dataset: 32768
-max_cells_per_dataset: 4000000
+max_rows_per_dataset: null
+max_cells_per_dataset: null
 min_rows_per_dataset: 4096
 seed: 42
 
@@ -21,6 +21,9 @@ datasets:
   - Electricity
   - Traffic
   - ElectricityLD
+  - UCIHydraulic
+  - UCIGasDrift
+  - UCIHARInertial
 
 # Canonical order matches CODEC_REGISTRY in general_codecs.py.
 univariate_codecs:

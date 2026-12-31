@@ -37,6 +37,9 @@ def _library():
         encoder.argtypes = [_POINTER] * (2 if mv else 1) + [_SIZE, ct.POINTER(_POINTER), ct.POINTER(_SIZE)]
         decoder.argtypes = [_POINTER, _SIZE] + [_POINTER] * (2 if mv else 1) + [_SIZE]
         encoder.restype = decoder.restype = ct.c_int
+    lib.m2s_fpzip2d_encode.argtypes = [_POINTER, _SIZE, _SIZE, ct.POINTER(_POINTER), ct.POINTER(_SIZE)]
+    lib.m2s_fpzip2d_decode.argtypes = [_POINTER, _SIZE, _POINTER, _SIZE, _SIZE]
+    lib.m2s_fpzip2d_encode.restype = lib.m2s_fpzip2d_decode.restype = ct.c_int
     for mode in ("stateful", "independent"):
         encoder = getattr(lib, f"m2s_alp_{mode}_encode_chunks")
         encoder.argtypes = [_POINTER, _SIZE, _SIZE, ct.POINTER(_POINTER), ct.POINTER(_SIZE)]
@@ -263,6 +266,28 @@ class FPZIPCodec(_NativeCodec):
     name = "fpzip"
 
 
+def fpzip2d_encode(values):
+    values = as_float64(values)
+    if values.ndim != 2:
+        raise ValueError("FPZIP-2D expects a rows-by-columns float64 matrix")
+    lib = _library()
+    output, length = _POINTER(), _SIZE()
+    _check_native(lib.m2s_fpzip2d_encode(values.ctypes.data, *values.shape,
+                                         ct.byref(output), ct.byref(length)), "FPZIP-2D encode")
+    try:
+        return ct.string_at(output, length.value)
+    finally:
+        lib.m2s_free(output)
+
+
+def fpzip2d_decode(payload, rows, cols):
+    source = np.frombuffer(payload, dtype=np.uint8)
+    out = np.empty((rows, cols), dtype=np.float64)
+    _check_native(_library().m2s_fpzip2d_decode(source.ctypes.data, source.size,
+                                               out.ctypes.data, rows, cols), "FPZIP-2D decode")
+    return out
+
+
 def encode_mv_a(anchor, target, *, allow_zstd_residual=True):
     return _encode_residual("mv_a", anchor, target, allow_zstd_residual)
 
@@ -297,7 +322,7 @@ class _EngineConfig(ct.Structure):
     _fields_ = [("cols", _SIZE), ("bandwidth", ct.c_double), ("threshold", ct.c_double),
                 ("delta", ct.c_double)] + [(name, ct.c_int) for name in (
                     "depth", "fixed_tag", "mv", "fallback", "routing", "static_graph",
-                    "path_a_only", "const_rle", "e2e", "mode", "cache", "mv_bypass", "zone_map", "reuse_forest",
+                    "path_a_only", "const_rle", "e2e", "mode", "cache", "mv_bypass", "zone_map", "reuse_forest", "top_k",
                 )]
 
 
@@ -305,7 +330,8 @@ class _EngineStats(ct.Structure):
     _fields_ = [(name, ct.c_double) for name in (
         "sketch_s", "mv_s", "route_s", "encode_s", "mv_edge_activation_ratio",
         "graph_s", "fit_s", "pack_s",
-    )] + [("counts", ct.c_uint64 * 15), ("mv_bypassed", ct.c_int)]
+    )] + [("counts", ct.c_uint64 * 15), ("forest_reused_chunks", ct.c_uint64),
+         ("forest_rebuilt_chunks", ct.c_uint64), ("mv_bypassed", ct.c_int)]
 
 
 @lru_cache(maxsize=1)
@@ -405,9 +431,18 @@ class QueryStats(ct.Structure):
     def tsc_ticks(self):
         return self.cycles
 
+    @property
+    def chunks_target_payload_actually_avoided(self):
+        return self.chunks_without_target_request - self.chunks_target_already_decoded_as_ancestor
+
+    @property
+    def chunks_skipped_target(self):
+        return self.chunks_without_target_request
+
     _fields_ = [("wall_s", ct.c_double)] + [(name, ct.c_uint64) for name in (
         "cycles", "bytes_read", "cols_decoded", "chunks_skipped", "rows_matched",
-        "chunks_pruned_zonemap", "chunks_skipped_target", "pread_bytes", "pread_calls",
+        "chunks_pruned_zonemap", "chunks_without_target_request",
+        "chunks_target_already_decoded_as_ancestor", "pread_bytes", "pread_calls",
         "cache_resident_pages", "cache_total_pages",
     )]
 
@@ -444,7 +479,7 @@ def _query_library():
                                  *signature, _POINTER, ct.POINTER(QueryStats)]
             function.restype = ct.c_int
     lib.m2s_encode_parallel.argtypes = [
-        ct.POINTER(_EngineConfig), _POINTER, _SIZE, _SIZE, ct.c_int,
+        ct.POINTER(_EngineConfig), _POINTER, _SIZE, _SIZE, ct.c_int, ct.c_int,
         ct.POINTER(_POINTER), ct.POINTER(_SIZE), ct.POINTER(QueryStats),
     ]
     lib.m2s_decode_parallel.argtypes = [_POINTER, ct.c_int, _POINTER, ct.POINTER(QueryStats)]
@@ -646,8 +681,8 @@ class NativeRawColumns(NativeQueryStream):
                           _thread_count(threads), 1, symbol="m2s_raw_parallel_scan_sum")
 
 
-def encode_parallel(values, compressor, threads=1):
-    """Encode row-major input in contiguous worker ranges, warm-started from chunk zero."""
+def encode_parallel(values, compressor, threads=1, *, warm_start=True):
+    """Encode row-major input in contiguous worker ranges, optionally warm-started from chunk zero."""
     values = as_float64(values)
     if values.ndim != 2:
         raise ValueError("M2S expects a rows-by-channels matrix")
@@ -656,7 +691,7 @@ def encode_parallel(values, compressor, threads=1):
     output, length, stats = _POINTER(), _SIZE(), QueryStats()
     _check_native(lib.m2s_encode_parallel(
         ct.byref(config), values.ctypes.data, len(values), compressor.chunk_size,
-        _thread_count(threads), ct.byref(output), ct.byref(length), ct.byref(stats),
+        _thread_count(threads), bool(warm_start), ct.byref(output), ct.byref(length), ct.byref(stats),
     ), "encode_parallel")
     try:
         return ct.string_at(output, length.value), stats

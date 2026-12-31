@@ -1,0 +1,35 @@
+{
+  "os": "Linux-6.18.54.1-microsoft-standard-WSL2-x86_64-with-glibc2.35",
+  "distribution": "Ubuntu 22.04.5 LTS",
+  "cpu": "Intel(R) Core(TM) i7-14650HX",
+  "gcc": "g++ (Ubuntu 11.4.0-1ubuntu1~22.04.5) 11.4.0",
+  "native_binary_compiler": "String dump of section '.comment':\n  [     0]  GCC: (Ubuntu 11.4.0-1ubuntu1~22.04.5) 11.4.0",
+  "CXXFLAGS": "-O3 -mavx2 -mfma -std=c++17 -fPIC -fno-fast-math -ffp-contract=off -fno-strict-aliasing -fwrapv -pthread",
+  "python": "3.12.16",
+  "packages": {
+    "numpy": "2.6.0",
+    "scipy": "1.18.1",
+    "pandas": "3.1.2",
+    "scikit-learn": "1.10.0",
+    "zstandard": "0.26.0",
+    "lz4": "4.4.5",
+    "pyarrow": "27.0.0",
+    "blosc2": "4.18.0",
+    "brotli": "1.2.1",
+    "PyYAML": "6.0.5",
+    "matplotlib": "3.11.2",
+    "Pillow": "13.0.0",
+    "pytest": "9.2.0"
+  },
+  "libzstd": "1.4.8",
+  "liblz4": "1.9.3",
+  "project_head": "e92621181297b08837aa603d3022452f3defacfc",
+  "benchmark_config_sha256": "fb7a238ce3160ee7f37c0dc04c0e1ffea1401166fd047a0e03566e0b9d9bc2ae",
+  "third_party": {
+    "ALP": "31ca0ed11c93c99d3f5b5c30e01a3e1c3832d3ce",
+    "fpzip": "9e8a61e2e8c404e2a21e3769109f9e349ed51f5f",
+    "elf": "64e0d6004be322d9d8eaf9931e371df202f1a0eb",
+    "chimp": "320d397157c7e0696b3c64dc1711fc17a3add3da"
+  },
+  "dataset_manifest_sha256": "ed9d285d8aa3f0839856bff3bc5484c117d85f9b67c0a13db2423aab71fef0f2"
+}

@@ -1,0 +1,204 @@
+{
+  "main": {
+    "ETTh1": {
+      "shape": [
+        17420,
+        7
+      ],
+      "dtype": "<f8",
+      "raw_bytes": 975520,
+      "sha256": "56acd88bf17b05aae0998425a44df544401c3627f875eb02ccf12d081bf56b6c"
+    },
+    "ETTm1": {
+      "shape": [
+        69680,
+        7
+      ],
+      "dtype": "<f8",
+      "raw_bytes": 3902080,
+      "sha256": "7a68ab074fe48806c8f23790e066b644c757f83b20f1fb253d5240adec91631d"
+    },
+    "AppliancesEnergy": {
+      "shape": [
+        19735,
+        28
+      ],
+      "dtype": "<f8",
+      "raw_bytes": 4420640,
+      "sha256": "80d2b9717db8e963a9b907362d45025735b85c49429c282d4eeabf7923834390"
+    },
+    "AirQualityUCI": {
+      "shape": [
+        9357,
+        13
+      ],
+      "dtype": "<f8",
+      "raw_bytes": 973128,
+      "sha256": "992c13d12cd2256d6f95d1eaf08a242086f53b6d9a88ca54ba84f3034bd8a104"
+    },
+    "BeijingAirQuality": {
+      "shape": [
+        35064,
+        11
+      ],
+      "dtype": "<f8",
+      "raw_bytes": 3085632,
+      "sha256": "2d9e609417cb9cf60180cb9d312e88bac3fc5aad3a823d628d8aad8f7cfe271f"
+    },
+    "JenaClimate": {
+      "shape": [
+        420551,
+        14
+      ],
+      "dtype": "<f8",
+      "raw_bytes": 47101712,
+      "sha256": "ee1247c4b5c58412f1b719cd0e9d64995393afc033ed4676a30462d0464515c0"
+    },
+    "SyntheticDrift": {
+      "shape": [
+        16384,
+        16
+      ],
+      "dtype": "<f8",
+      "raw_bytes": 2097152,
+      "sha256": "b4edcd76d4ada7ce773aba8dfef38f5adff31da7c5410f746578671874dbf1c8"
+    },
+    "ETTh2": {
+      "shape": [
+        17420,
+        7
+      ],
+      "dtype": "<f8",
+      "raw_bytes": 975520,
+      "sha256": "951ba216246ff1b7480dd048091346d746a406b2fb1e6c312fcbdca4bd9a04d5"
+    },
+    "ETTm2": {
+      "shape": [
+        69680,
+        7
+      ],
+      "dtype": "<f8",
+      "raw_bytes": 3902080,
+      "sha256": "de23c4bdad2642e5ee1cde1bda6608a1112f11f7bf8c098a7d57dac0f86a4256"
+    },
+    "Weather": {
+      "shape": [
+        52696,
+        21
+      ],
+      "dtype": "<f8",
+      "raw_bytes": 8852928,
+      "sha256": "cfa48720051e4853251eb34b9ca5e432355a7da95cdad7762dcd66e6233f4bec"
+    },
+    "ExchangeRate": {
+      "shape": [
+        7588,
+        8
+      ],
+      "dtype": "<f8",
+      "raw_bytes": 485632,
+      "sha256": "405c3ce30209849ba2ddc55e329404bbdbc8e0f7e72e4611237e65fe62b532f6"
+    },
+    "NationalIllness": {
+      "shape": [
+        966,
+        7
+      ],
+      "dtype": "<f8",
+      "raw_bytes": 54096,
+      "sha256": "63deaaf75b70a9fd298d745381ae6e816ab25a23464ed898659958a6a5a55323"
+    },
+    "Electricity": {
+      "shape": [
+        26304,
+        321
+      ],
+      "dtype": "<f8",
+      "raw_bytes": 67548672,
+      "sha256": "f17b9e9b60e640bdd857af01d7d6bd6b5001435a0a75c6d25b51ba3938e36561"
+    },
+    "Traffic": {
+      "shape": [
+        17544,
+        862
+      ],
+      "dtype": "<f8",
+      "raw_bytes": 120983424,
+      "sha256": "b0d51d6caad9dc9d8928001a7a6ee28a3f2e5003456ddfd0684758f37d103b65"
+    },
+    "ElectricityLD": {
+      "shape": [
+        140256,
+        370
+      ],
+      "dtype": "<f8",
+      "raw_bytes": 415157760,
+      "sha256": "0486a792e84c7d49ed502b95da9553260b4cc221a526c3143bdb5a9ce90e189f"
+    },
+    "UCIHydraulic": {
+      "shape": [
+        132300,
+        17
+      ],
+      "dtype": "<f8",
+      "raw_bytes": 17992800,
+      "sha256": "e20ec80636f113aef2d450ecbeaec2ea91a0436e42d130d45b3b082b2312d12c"
+    },
+    "UCIGasDrift": {
+      "shape": [
+        13910,
+        128
+      ],
+      "dtype": "<f8",
+      "raw_bytes": 14243840,
+      "sha256": "a9a17f7dc644ff785d0f7f2abac33fe44a364934f912b49eae044fc694125efe"
+    },
+    "UCIHARInertial": {
+      "shape": [
+        659136,
+        9
+      ],
+      "dtype": "<f8",
+      "raw_bytes": 47457792,
+      "sha256": "a3a23badcb31bdd7b9e6c2d2c108880f480d21b334a36bd89971dd32f597214a"
+    }
+  },
+  "sdrbench": {
+    "Miranda_7ch": {
+      "shape": [
+        16384,
+        7
+      ],
+      "dtype": "<f8",
+      "raw_bytes": 917504,
+      "sha256": "8e69552da33b3c40d9caea59c87e773281fcd550f0e86781891964adbbb8cb10"
+    },
+    "Miranda_16ch": {
+      "shape": [
+        8192,
+        16
+      ],
+      "dtype": "<f8",
+      "raw_bytes": 1048576,
+      "sha256": "e4d3bddfd7c41339696c1ef679e805216f8d108fc5e56df4131be48847dadde9"
+    },
+    "S3D_11ch": {
+      "shape": [
+        16384,
+        11
+      ],
+      "dtype": "<f8",
+      "raw_bytes": 1441792,
+      "sha256": "479983e615fe4a13224f88604554fb3eac071deecef2d55a1a40c9fa1f4e88d2"
+    },
+    "XGC_dpot_64ch": {
+      "shape": [
+        4096,
+        64
+      ],
+      "dtype": "<f8",
+      "raw_bytes": 2097152,
+      "sha256": "ec303976cca6ccb8e39b9f98735a4ce0c02cf3c7a8efa2efbcb8a185e80d1854"
+    }
+  }
+}

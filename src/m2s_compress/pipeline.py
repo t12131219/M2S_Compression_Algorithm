@@ -102,7 +102,7 @@ class M2SCompressor:
                  corr_threshold=0.75, delta=0.03, max_depth=1, static_graph=False,
                  path_a_only=False, router=None, enable_const_rle=True,
                  enable_column_cache=None, router_mode="default", enable_mv_bypass=None,
-                 enable_zone_map=False, reuse_forest=True):
+                 enable_zone_map=False, reuse_forest=True, top_k=16):
         if not isinstance(chunk_size, int) or not 0 < chunk_size < 2**32:
             raise ValueError("chunk_size must be a positive uint32")
         if fixed_codec not in _CODEC_IDS:
@@ -125,7 +125,13 @@ class M2SCompressor:
                                  if enable_mv_bypass is None else bool(enable_mv_bypass))
         self._use_native = router is None
         self.enable_zone_map = bool(enable_zone_map)
-        self.reuse_forest = bool(reuse_forest)
+        if not isinstance(top_k, int) or not 0 <= top_k < 2**31:
+            raise ValueError("top_k must be a nonnegative int32")
+        if not isinstance(reuse_forest, int) or reuse_forest not in (0, 1, 2):
+            raise ValueError("reuse_forest must be 0, 1 or 2")
+        if router is not None and top_k != 16:
+            raise ValueError("configurable top_k requires a built-in router")
+        self.top_k, self.reuse_forest = top_k, reuse_forest
         self._active_engines = set()
         self._router_mode = tuple(_ROUTER_PRESETS).index(router_mode)
         self._cache_override = -1 if enable_column_cache is None else int(enable_column_cache)
@@ -149,7 +155,8 @@ class M2SCompressor:
 
     def _reset_stats(self):
         self.stats = dict.fromkeys(_TIMERS, 0.)
-        self.stats.update(mv_edge_activation_ratio=0., codec_selection_counts=Counter())
+        self.stats.update(mv_edge_activation_ratio=0., codec_selection_counts=Counter(),
+                          forest_reused_chunks=0, forest_rebuilt_chunks=0)
         self.last_chunk_stats = None
         self._edges = self._slots = 0
         self._mode_costs = [None, None]
@@ -325,6 +332,8 @@ class M2SCompressor:
         frame, stats = engine.encode(chunk)
         for name in _TIMERS[:-1]:
             self.stats[name] += getattr(stats, name)
+        for name in ("forest_reused_chunks", "forest_rebuilt_chunks"):
+            self.stats[name] += getattr(stats, name)
         names = (*_CODEC_IDS, "const_rle", "mv_a", "mv_b")
         counts = Counter({name: count for name, count in zip(names, stats.counts) if count})
         self.stats["codec_selection_counts"].update(counts)
@@ -346,7 +355,7 @@ class M2SCompressor:
             self.delta, self.max_depth, _CODEC_TAGS[self.fixed_codec], self.enable_mv,
             self.enable_fallback, self.enable_router, self.static_graph, self.path_a_only,
             self.enable_const_rle, self.router.objective == "e2e", self._router_mode,
-            self._cache_override, self.enable_mv_bypass, self.enable_zone_map, self.reuse_forest,
+            self._cache_override, self.enable_mv_bypass, self.enable_zone_map, self.reuse_forest, self.top_k,
         )
 
     def iter_encode(self, chunks, columns):
