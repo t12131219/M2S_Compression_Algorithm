@@ -108,7 +108,7 @@ The table shows the formats with dependency forests. The CSV also includes the f
 
 ## Multi-core scaling
 
-Each cell reports logical GB/s, speedup over 1T and summed worker TSC ticks divided by the product of queried values and workers. Median of three trials after one warm-up. All datasets use 1,024-row chunks. __rdtsc() reads the calibrated timestamp counter, independent of PMU core cycles. Decode and SUM reuse the same 1T stream for every worker count. Encode wall time includes stream assembly, while encode TSC ticks count worker intervals. At 1T the work runs on the native caller thread. Compressed decode materializes row-major output, and the raw scan materializes column-major output. SUM and FilterSUM use allclose(atol=1e-9, rtol=1e-11, equal_nan=True). SCAN, Point, Slice and Decode verify uint64 bit equality.
+Each cell reports logical GB/s, speedup over 1T and summed worker TSC ticks divided by the product of queried values and workers. Median of three trials after one warm-up. All datasets use 1,024-row chunks. __rdtsc() reads the calibrated timestamp counter, independent of PMU core cycles. Decode and SUM reuse the same 1T stream for every worker count. Encode wall time includes stream assembly, while encode TSC ticks count worker intervals. The recorded 1T scan, decode and SUM scaling trials used one spawned worker. In the Round 4 native build, these operations run on the caller thread at 1T. Compressed decode materializes row-major output, and the raw scan materializes column-major output. SUM and FilterSUM use allclose(atol=1e-9, rtol=1e-11, equal_nan=True). SCAN, Point, Slice and Decode verify uint64 bit equality.
 
 ### JenaClimate (100.0 MB, 872 chunks)
 

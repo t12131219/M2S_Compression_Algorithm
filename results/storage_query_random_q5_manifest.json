@@ -1,0 +1,1002 @@
+[
+  {
+    "dataset": "JenaClimate",
+    "seed": 42,
+    "predicate_id": "Random-01",
+    "filter_col": 1,
+    "target_col": 7,
+    "threshold": 18.52,
+    "rows_matched": 60875,
+    "empty_chunks": 204
+  },
+  {
+    "dataset": "JenaClimate",
+    "seed": 42,
+    "predicate_id": "Random-02",
+    "filter_col": 10,
+    "target_col": 2,
+    "threshold": 1277.73,
+    "rows_matched": 27330,
+    "empty_chunks": 295
+  },
+  {
+    "dataset": "JenaClimate",
+    "seed": 42,
+    "predicate_id": "Random-03",
+    "filter_col": 9,
+    "target_col": 11,
+    "threshold": 15.53,
+    "rows_matched": 44091,
+    "empty_chunks": 261
+  },
+  {
+    "dataset": "JenaClimate",
+    "seed": 42,
+    "predicate_id": "Random-04",
+    "filter_col": 6,
+    "target_col": 5,
+    "threshold": 16.09,
+    "rows_matched": 33564,
+    "empty_chunks": 273
+  },
+  {
+    "dataset": "JenaClimate",
+    "seed": 42,
+    "predicate_id": "Random-05",
+    "filter_col": 6,
+    "target_col": 8,
+    "threshold": 14.6,
+    "rows_matched": 56616,
+    "empty_chunks": 240
+  },
+  {
+    "dataset": "JenaClimate",
+    "seed": 42,
+    "predicate_id": "Random-06",
+    "filter_col": 12,
+    "target_col": 5,
+    "threshold": 5.6,
+    "rows_matched": 71196,
+    "empty_chunks": 0
+  },
+  {
+    "dataset": "JenaClimate",
+    "seed": 42,
+    "predicate_id": "Random-07",
+    "filter_col": 1,
+    "target_col": 2,
+    "threshold": 19.48,
+    "rows_matched": 50368,
+    "empty_chunks": 214
+  },
+  {
+    "dataset": "JenaClimate",
+    "seed": 42,
+    "predicate_id": "Random-08",
+    "filter_col": 9,
+    "target_col": 12,
+    "threshold": 13.46,
+    "rows_matched": 81787,
+    "empty_chunks": 215
+  },
+  {
+    "dataset": "JenaClimate",
+    "seed": 42,
+    "predicate_id": "Random-09",
+    "filter_col": 2,
+    "target_col": 12,
+    "threshold": 295.39,
+    "rows_matched": 33623,
+    "empty_chunks": 233
+  },
+  {
+    "dataset": "JenaClimate",
+    "seed": 42,
+    "predicate_id": "Random-10",
+    "filter_col": 1,
+    "target_col": 4,
+    "threshold": 19.87,
+    "rows_matched": 46179,
+    "empty_chunks": 223
+  },
+  {
+    "dataset": "JenaClimate",
+    "seed": 42,
+    "predicate_id": "Random-11",
+    "filter_col": 7,
+    "target_col": 2,
+    "threshold": 11.06,
+    "rows_matched": 37805,
+    "empty_chunks": 199
+  },
+  {
+    "dataset": "JenaClimate",
+    "seed": 42,
+    "predicate_id": "Random-12",
+    "filter_col": 13,
+    "target_col": 9,
+    "threshold": 253.8,
+    "rows_matched": 62949,
+    "empty_chunks": 0
+  },
+  {
+    "dataset": "JenaClimate",
+    "seed": 42,
+    "predicate_id": "Random-13",
+    "filter_col": 10,
+    "target_col": 0,
+    "threshold": 1280.59,
+    "rows_matched": 23126,
+    "empty_chunks": 304
+  },
+  {
+    "dataset": "JenaClimate",
+    "seed": 42,
+    "predicate_id": "Random-14",
+    "filter_col": 10,
+    "target_col": 5,
+    "threshold": 1276.39,
+    "rows_matched": 29435,
+    "empty_chunks": 287
+  },
+  {
+    "dataset": "JenaClimate",
+    "seed": 42,
+    "predicate_id": "Random-15",
+    "filter_col": 10,
+    "target_col": 8,
+    "threshold": 1272.44,
+    "rows_matched": 35740,
+    "empty_chunks": 267
+  },
+  {
+    "dataset": "JenaClimate",
+    "seed": 42,
+    "predicate_id": "Random-16",
+    "filter_col": 11,
+    "target_col": 9,
+    "threshold": 3.37,
+    "rows_matched": 73325,
+    "empty_chunks": 1
+  },
+  {
+    "dataset": "JenaClimate",
+    "seed": 42,
+    "predicate_id": "Random-17",
+    "filter_col": 7,
+    "target_col": 4,
+    "threshold": 8.99,
+    "rows_matched": 54611,
+    "empty_chunks": 171
+  },
+  {
+    "dataset": "JenaClimate",
+    "seed": 42,
+    "predicate_id": "Random-18",
+    "filter_col": 1,
+    "target_col": 7,
+    "threshold": 16.96,
+    "rows_matched": 81874,
+    "empty_chunks": 181
+  },
+  {
+    "dataset": "JenaClimate",
+    "seed": 42,
+    "predicate_id": "Random-19",
+    "filter_col": 11,
+    "target_col": 7,
+    "threshold": 3.33,
+    "rows_matched": 75422,
+    "empty_chunks": 1
+  },
+  {
+    "dataset": "JenaClimate",
+    "seed": 42,
+    "predicate_id": "Random-20",
+    "filter_col": 6,
+    "target_col": 10,
+    "threshold": 15.5,
+    "rows_matched": 41899,
+    "empty_chunks": 263
+  },
+  {
+    "dataset": "Weather",
+    "seed": 1051,
+    "predicate_id": "Random-01",
+    "filter_col": 1,
+    "target_col": 14,
+    "threshold": 17.65,
+    "rows_matched": 10529,
+    "empty_chunks": 24
+  },
+  {
+    "dataset": "Weather",
+    "seed": 1051,
+    "predicate_id": "Random-02",
+    "filter_col": 8,
+    "target_col": 11,
+    "threshold": 8.42,
+    "rows_matched": 9982,
+    "empty_chunks": 26
+  },
+  {
+    "dataset": "Weather",
+    "seed": 1051,
+    "predicate_id": "Random-03",
+    "filter_col": 6,
+    "target_col": 7,
+    "threshold": 14.32,
+    "rows_matched": 7640,
+    "empty_chunks": 28
+  },
+  {
+    "dataset": "Weather",
+    "seed": 1051,
+    "predicate_id": "Random-04",
+    "filter_col": 18,
+    "target_col": 5,
+    "threshold": 657.1212499999998,
+    "rows_matched": 9749,
+    "empty_chunks": 3
+  },
+  {
+    "dataset": "Weather",
+    "seed": 1051,
+    "predicate_id": "Random-05",
+    "filter_col": 3,
+    "target_col": 8,
+    "threshold": 14.59,
+    "rows_matched": 3421,
+    "empty_chunks": 32
+  },
+  {
+    "dataset": "Weather",
+    "seed": 1051,
+    "predicate_id": "Random-06",
+    "filter_col": 17,
+    "target_col": 9,
+    "threshold": 501.79,
+    "rows_matched": 10539,
+    "empty_chunks": 2
+  },
+  {
+    "dataset": "Weather",
+    "seed": 1051,
+    "predicate_id": "Random-07",
+    "filter_col": 15,
+    "target_col": 8,
+    "threshold": 0.0,
+    "rows_matched": 3380,
+    "empty_chunks": 0
+  },
+  {
+    "dataset": "Weather",
+    "seed": 1051,
+    "predicate_id": "Random-08",
+    "filter_col": 16,
+    "target_col": 11,
+    "threshold": 619.72,
+    "rows_matched": 3161,
+    "empty_chunks": 21
+  },
+  {
+    "dataset": "Weather",
+    "seed": 1051,
+    "predicate_id": "Random-09",
+    "filter_col": 11,
+    "target_col": 1,
+    "threshold": 4.27,
+    "rows_matched": 5765,
+    "empty_chunks": 0
+  },
+  {
+    "dataset": "Weather",
+    "seed": 1051,
+    "predicate_id": "Random-10",
+    "filter_col": 13,
+    "target_col": 11,
+    "threshold": 260.4,
+    "rows_matched": 5259,
+    "empty_chunks": 1
+  },
+  {
+    "dataset": "Weather",
+    "seed": 1051,
+    "predicate_id": "Random-11",
+    "filter_col": 12,
+    "target_col": 20,
+    "threshold": 7.05,
+    "rows_matched": 5263,
+    "empty_chunks": 1
+  },
+  {
+    "dataset": "Weather",
+    "seed": 1051,
+    "predicate_id": "Random-12",
+    "filter_col": 9,
+    "target_col": 10,
+    "threshold": 13.35,
+    "rows_matched": 10273,
+    "empty_chunks": 25
+  },
+  {
+    "dataset": "Weather",
+    "seed": 1051,
+    "predicate_id": "Random-13",
+    "filter_col": 5,
+    "target_col": 12,
+    "threshold": 25.0,
+    "rows_matched": 5267,
+    "empty_chunks": 28
+  },
+  {
+    "dataset": "Weather",
+    "seed": 1051,
+    "predicate_id": "Random-14",
+    "filter_col": 0,
+    "target_col": 15,
+    "threshold": 1001.24,
+    "rows_matched": 4476,
+    "empty_chunks": 35
+  },
+  {
+    "dataset": "Weather",
+    "seed": 1051,
+    "predicate_id": "Random-15",
+    "filter_col": 20,
+    "target_col": 6,
+    "threshold": 450.6,
+    "rows_matched": 6830,
+    "empty_chunks": 6
+  },
+  {
+    "dataset": "Weather",
+    "seed": 1051,
+    "predicate_id": "Random-16",
+    "filter_col": 4,
+    "target_col": 0,
+    "threshold": 93.6,
+    "rows_matched": 7853,
+    "empty_chunks": 9
+  },
+  {
+    "dataset": "Weather",
+    "seed": 1051,
+    "predicate_id": "Random-17",
+    "filter_col": 7,
+    "target_col": 2,
+    "threshold": 14.23,
+    "rows_matched": 3944,
+    "empty_chunks": 27
+  },
+  {
+    "dataset": "Weather",
+    "seed": 1051,
+    "predicate_id": "Random-18",
+    "filter_col": 10,
+    "target_col": 15,
+    "threshold": 1251.1775,
+    "rows_matched": 7905,
+    "empty_chunks": 25
+  },
+  {
+    "dataset": "Weather",
+    "seed": 1051,
+    "predicate_id": "Random-19",
+    "filter_col": 19,
+    "target_col": 0,
+    "threshold": 32.92,
+    "rows_matched": 5003,
+    "empty_chunks": 27
+  },
+  {
+    "dataset": "Weather",
+    "seed": 1051,
+    "predicate_id": "Random-20",
+    "filter_col": 2,
+    "target_col": 18,
+    "threshold": 296.63,
+    "rows_matched": 3685,
+    "empty_chunks": 30
+  },
+  {
+    "dataset": "Electricity",
+    "seed": 2060,
+    "predicate_id": "Random-01",
+    "filter_col": 199,
+    "target_col": 249,
+    "threshold": 14681.0,
+    "rows_matched": 1967,
+    "empty_chunks": 9
+  },
+  {
+    "dataset": "Electricity",
+    "seed": 2060,
+    "predicate_id": "Random-02",
+    "filter_col": 187,
+    "target_col": 68,
+    "threshold": 4954.0,
+    "rows_matched": 2364,
+    "empty_chunks": 11
+  },
+  {
+    "dataset": "Electricity",
+    "seed": 2060,
+    "predicate_id": "Random-03",
+    "filter_col": 241,
+    "target_col": 210,
+    "threshold": 367.0,
+    "rows_matched": 4300,
+    "empty_chunks": 1
+  },
+  {
+    "dataset": "Electricity",
+    "seed": 2060,
+    "predicate_id": "Random-04",
+    "filter_col": 279,
+    "target_col": 288,
+    "threshold": 1344.0,
+    "rows_matched": 2489,
+    "empty_chunks": 6
+  },
+  {
+    "dataset": "Electricity",
+    "seed": 2060,
+    "predicate_id": "Random-05",
+    "filter_col": 306,
+    "target_col": 58,
+    "threshold": 4498.0,
+    "rows_matched": 3276,
+    "empty_chunks": 3
+  },
+  {
+    "dataset": "Electricity",
+    "seed": 2060,
+    "predicate_id": "Random-06",
+    "filter_col": 222,
+    "target_col": 194,
+    "threshold": 877.0,
+    "rows_matched": 3784,
+    "empty_chunks": 0
+  },
+  {
+    "dataset": "Electricity",
+    "seed": 2060,
+    "predicate_id": "Random-07",
+    "filter_col": 248,
+    "target_col": 288,
+    "threshold": 1270.0,
+    "rows_matched": 4466,
+    "empty_chunks": 0
+  },
+  {
+    "dataset": "Electricity",
+    "seed": 2060,
+    "predicate_id": "Random-08",
+    "filter_col": 155,
+    "target_col": 14,
+    "threshold": 116074.16000000009,
+    "rows_matched": 2105,
+    "empty_chunks": 12
+  },
+  {
+    "dataset": "Electricity",
+    "seed": 2060,
+    "predicate_id": "Random-09",
+    "filter_col": 20,
+    "target_col": 233,
+    "threshold": 60.0,
+    "rows_matched": 3277,
+    "empty_chunks": 0
+  },
+  {
+    "dataset": "Electricity",
+    "seed": 2060,
+    "predicate_id": "Random-10",
+    "filter_col": 119,
+    "target_col": 233,
+    "threshold": 12426.0,
+    "rows_matched": 2228,
+    "empty_chunks": 10
+  },
+  {
+    "dataset": "Electricity",
+    "seed": 2060,
+    "predicate_id": "Random-11",
+    "filter_col": 48,
+    "target_col": 309,
+    "threshold": 163.0,
+    "rows_matched": 3097,
+    "empty_chunks": 0
+  },
+  {
+    "dataset": "Electricity",
+    "seed": 2060,
+    "predicate_id": "Random-12",
+    "filter_col": 94,
+    "target_col": 226,
+    "threshold": 3745.0,
+    "rows_matched": 4471,
+    "empty_chunks": 8
+  },
+  {
+    "dataset": "Electricity",
+    "seed": 2060,
+    "predicate_id": "Random-13",
+    "filter_col": 0,
+    "target_col": 165,
+    "threshold": 66.0,
+    "rows_matched": 2721,
+    "empty_chunks": 4
+  },
+  {
+    "dataset": "Electricity",
+    "seed": 2060,
+    "predicate_id": "Random-14",
+    "filter_col": 253,
+    "target_col": 278,
+    "threshold": 788.6399999999994,
+    "rows_matched": 3157,
+    "empty_chunks": 1
+  },
+  {
+    "dataset": "Electricity",
+    "seed": 2060,
+    "predicate_id": "Random-15",
+    "filter_col": 297,
+    "target_col": 101,
+    "threshold": 1736.0,
+    "rows_matched": 2875,
+    "empty_chunks": 1
+  },
+  {
+    "dataset": "Electricity",
+    "seed": 2060,
+    "predicate_id": "Random-16",
+    "filter_col": 52,
+    "target_col": 30,
+    "threshold": 393.0,
+    "rows_matched": 4812,
+    "empty_chunks": 0
+  },
+  {
+    "dataset": "Electricity",
+    "seed": 2060,
+    "predicate_id": "Random-17",
+    "filter_col": 28,
+    "target_col": 161,
+    "threshold": 695.0,
+    "rows_matched": 1573,
+    "empty_chunks": 2
+  },
+  {
+    "dataset": "Electricity",
+    "seed": 2060,
+    "predicate_id": "Random-18",
+    "filter_col": 139,
+    "target_col": 80,
+    "threshold": 617.0,
+    "rows_matched": 5107,
+    "empty_chunks": 0
+  },
+  {
+    "dataset": "Electricity",
+    "seed": 2060,
+    "predicate_id": "Random-19",
+    "filter_col": 292,
+    "target_col": 219,
+    "threshold": 6599.670000000002,
+    "rows_matched": 2894,
+    "empty_chunks": 4
+  },
+  {
+    "dataset": "Electricity",
+    "seed": 2060,
+    "predicate_id": "Random-20",
+    "filter_col": 158,
+    "target_col": 55,
+    "threshold": 2409.0,
+    "rows_matched": 4866,
+    "empty_chunks": 12
+  },
+  {
+    "dataset": "Traffic",
+    "seed": 3069,
+    "predicate_id": "Random-01",
+    "filter_col": 400,
+    "target_col": 55,
+    "threshold": 0.0653,
+    "rows_matched": 1400,
+    "empty_chunks": 0
+  },
+  {
+    "dataset": "Traffic",
+    "seed": 3069,
+    "predicate_id": "Random-02",
+    "filter_col": 97,
+    "target_col": 299,
+    "threshold": 0.0641,
+    "rows_matched": 2542,
+    "empty_chunks": 1
+  },
+  {
+    "dataset": "Traffic",
+    "seed": 3069,
+    "predicate_id": "Random-03",
+    "filter_col": 439,
+    "target_col": 320,
+    "threshold": 0.0715,
+    "rows_matched": 2621,
+    "empty_chunks": 0
+  },
+  {
+    "dataset": "Traffic",
+    "seed": 3069,
+    "predicate_id": "Random-04",
+    "filter_col": 506,
+    "target_col": 359,
+    "threshold": 0.0573,
+    "rows_matched": 1564,
+    "empty_chunks": 1
+  },
+  {
+    "dataset": "Traffic",
+    "seed": 3069,
+    "predicate_id": "Random-05",
+    "filter_col": 617,
+    "target_col": 588,
+    "threshold": 0.22204600000000063,
+    "rows_matched": 3421,
+    "empty_chunks": 0
+  },
+  {
+    "dataset": "Traffic",
+    "seed": 3069,
+    "predicate_id": "Random-06",
+    "filter_col": 475,
+    "target_col": 700,
+    "threshold": 0.2293125,
+    "rows_matched": 2193,
+    "empty_chunks": 0
+  },
+  {
+    "dataset": "Traffic",
+    "seed": 3069,
+    "predicate_id": "Random-07",
+    "filter_col": 198,
+    "target_col": 805,
+    "threshold": 0.2114,
+    "rows_matched": 1578,
+    "empty_chunks": 0
+  },
+  {
+    "dataset": "Traffic",
+    "seed": 3069,
+    "predicate_id": "Random-08",
+    "filter_col": 596,
+    "target_col": 126,
+    "threshold": 0.0802,
+    "rows_matched": 3235,
+    "empty_chunks": 0
+  },
+  {
+    "dataset": "Traffic",
+    "seed": 3069,
+    "predicate_id": "Random-09",
+    "filter_col": 649,
+    "target_col": 616,
+    "threshold": 0.06869799999999995,
+    "rows_matched": 2457,
+    "empty_chunks": 0
+  },
+  {
+    "dataset": "Traffic",
+    "seed": 3069,
+    "predicate_id": "Random-10",
+    "filter_col": 598,
+    "target_col": 503,
+    "threshold": 0.1108,
+    "rows_matched": 3310,
+    "empty_chunks": 0
+  },
+  {
+    "dataset": "Traffic",
+    "seed": 3069,
+    "predicate_id": "Random-11",
+    "filter_col": 432,
+    "target_col": 810,
+    "threshold": 0.0926,
+    "rows_matched": 2105,
+    "empty_chunks": 0
+  },
+  {
+    "dataset": "Traffic",
+    "seed": 3069,
+    "predicate_id": "Random-12",
+    "filter_col": 583,
+    "target_col": 725,
+    "threshold": 0.0783,
+    "rows_matched": 1661,
+    "empty_chunks": 1
+  },
+  {
+    "dataset": "Traffic",
+    "seed": 3069,
+    "predicate_id": "Random-13",
+    "filter_col": 726,
+    "target_col": 384,
+    "threshold": 0.0491,
+    "rows_matched": 959,
+    "empty_chunks": 0
+  },
+  {
+    "dataset": "Traffic",
+    "seed": 3069,
+    "predicate_id": "Random-14",
+    "filter_col": 261,
+    "target_col": 409,
+    "threshold": 0.0874,
+    "rows_matched": 2011,
+    "empty_chunks": 0
+  },
+  {
+    "dataset": "Traffic",
+    "seed": 3069,
+    "predicate_id": "Random-15",
+    "filter_col": 39,
+    "target_col": 630,
+    "threshold": 0.0698,
+    "rows_matched": 3450,
+    "empty_chunks": 0
+  },
+  {
+    "dataset": "Traffic",
+    "seed": 3069,
+    "predicate_id": "Random-16",
+    "filter_col": 496,
+    "target_col": 296,
+    "threshold": 0.0601,
+    "rows_matched": 1398,
+    "empty_chunks": 13
+  },
+  {
+    "dataset": "Traffic",
+    "seed": 3069,
+    "predicate_id": "Random-17",
+    "filter_col": 405,
+    "target_col": 130,
+    "threshold": 0.06085600000000013,
+    "rows_matched": 1404,
+    "empty_chunks": 0
+  },
+  {
+    "dataset": "Traffic",
+    "seed": 3069,
+    "predicate_id": "Random-18",
+    "filter_col": 152,
+    "target_col": 651,
+    "threshold": 0.0868,
+    "rows_matched": 2362,
+    "empty_chunks": 0
+  },
+  {
+    "dataset": "Traffic",
+    "seed": 3069,
+    "predicate_id": "Random-19",
+    "filter_col": 103,
+    "target_col": 331,
+    "threshold": 0.0795,
+    "rows_matched": 1306,
+    "empty_chunks": 0
+  },
+  {
+    "dataset": "Traffic",
+    "seed": 3069,
+    "predicate_id": "Random-20",
+    "filter_col": 226,
+    "target_col": 447,
+    "threshold": 0.1293,
+    "rows_matched": 1489,
+    "empty_chunks": 0
+  },
+  {
+    "dataset": "UCIHydraulic",
+    "seed": 4078,
+    "predicate_id": "Random-01",
+    "filter_col": 11,
+    "target_col": 4,
+    "threshold": 57.258,
+    "rows_matched": 21773,
+    "empty_chunks": 108
+  },
+  {
+    "dataset": "UCIHydraulic",
+    "seed": 4078,
+    "predicate_id": "Random-02",
+    "filter_col": 16,
+    "target_col": 14,
+    "threshold": 69.661,
+    "rows_matched": 25746,
+    "empty_chunks": 0
+  },
+  {
+    "dataset": "UCIHydraulic",
+    "seed": 4078,
+    "predicate_id": "Random-03",
+    "filter_col": 11,
+    "target_col": 5,
+    "threshold": 56.297439999999945,
+    "rows_matched": 24476,
+    "empty_chunks": 103
+  },
+  {
+    "dataset": "UCIHydraulic",
+    "seed": 4078,
+    "predicate_id": "Random-04",
+    "filter_col": 10,
+    "target_col": 3,
+    "threshold": 60.934,
+    "rows_matched": 7851,
+    "empty_chunks": 113
+  },
+  {
+    "dataset": "UCIHydraulic",
+    "seed": 4078,
+    "predicate_id": "Random-05",
+    "filter_col": 5,
+    "target_col": 9,
+    "threshold": 9.785,
+    "rows_matched": 19679,
+    "empty_chunks": 99
+  },
+  {
+    "dataset": "UCIHydraulic",
+    "seed": 4078,
+    "predicate_id": "Random-06",
+    "filter_col": 12,
+    "target_col": 4,
+    "threshold": 51.50107999999996,
+    "rows_matched": 17861,
+    "empty_chunks": 109
+  },
+  {
+    "dataset": "UCIHydraulic",
+    "seed": 4078,
+    "predicate_id": "Random-07",
+    "filter_col": 0,
+    "target_col": 16,
+    "threshold": 188.98,
+    "rows_matched": 19842,
+    "empty_chunks": 0
+  },
+  {
+    "dataset": "UCIHydraulic",
+    "seed": 4078,
+    "predicate_id": "Random-08",
+    "filter_col": 5,
+    "target_col": 16,
+    "threshold": 9.767,
+    "rows_matched": 22877,
+    "empty_chunks": 87
+  },
+  {
+    "dataset": "UCIHydraulic",
+    "seed": 4078,
+    "predicate_id": "Random-09",
+    "filter_col": 3,
+    "target_col": 14,
+    "threshold": 10.068,
+    "rows_matched": 23008,
+    "empty_chunks": 94
+  },
+  {
+    "dataset": "UCIHydraulic",
+    "seed": 4078,
+    "predicate_id": "Random-10",
+    "filter_col": 7,
+    "target_col": 1,
+    "threshold": 7.861,
+    "rows_matched": 23671,
+    "empty_chunks": 0
+  },
+  {
+    "dataset": "UCIHydraulic",
+    "seed": 4078,
+    "predicate_id": "Random-11",
+    "filter_col": 8,
+    "target_col": 2,
+    "threshold": 10.171,
+    "rows_matched": 18648,
+    "empty_chunks": 85
+  },
+  {
+    "dataset": "UCIHydraulic",
+    "seed": 4078,
+    "predicate_id": "Random-12",
+    "filter_col": 2,
+    "target_col": 8,
+    "threshold": 2.266,
+    "rows_matched": 26077,
+    "empty_chunks": 0
+  },
+  {
+    "dataset": "UCIHydraulic",
+    "seed": 4078,
+    "predicate_id": "Random-13",
+    "filter_col": 12,
+    "target_col": 13,
+    "threshold": 51.914,
+    "rows_matched": 15802,
+    "empty_chunks": 112
+  },
+  {
+    "dataset": "UCIHydraulic",
+    "seed": 4078,
+    "predicate_id": "Random-14",
+    "filter_col": 14,
+    "target_col": 11,
+    "threshold": 47.403,
+    "rows_matched": 7261,
+    "empty_chunks": 88
+  },
+  {
+    "dataset": "UCIHydraulic",
+    "seed": 4078,
+    "predicate_id": "Random-15",
+    "filter_col": 8,
+    "target_col": 16,
+    "threshold": 10.192,
+    "rows_matched": 7189,
+    "empty_chunks": 88
+  },
+  {
+    "dataset": "UCIHydraulic",
+    "seed": 4078,
+    "predicate_id": "Random-16",
+    "filter_col": 10,
+    "target_col": 12,
+    "threshold": 60.777,
+    "rows_matched": 10520,
+    "empty_chunks": 111
+  },
+  {
+    "dataset": "UCIHydraulic",
+    "seed": 4078,
+    "predicate_id": "Random-17",
+    "filter_col": 15,
+    "target_col": 6,
+    "threshold": 2.155,
+    "rows_matched": 22769,
+    "empty_chunks": 83
+  },
+  {
+    "dataset": "UCIHydraulic",
+    "seed": 4078,
+    "predicate_id": "Random-18",
+    "filter_col": 14,
+    "target_col": 9,
+    "threshold": 46.816,
+    "rows_matched": 26457,
+    "empty_chunks": 84
+  },
+  {
+    "dataset": "UCIHydraulic",
+    "seed": 4078,
+    "predicate_id": "Random-19",
+    "filter_col": 0,
+    "target_col": 15,
+    "threshold": 190.35,
+    "rows_matched": 13205,
+    "empty_chunks": 28
+  },
+  {
+    "dataset": "UCIHydraulic",
+    "seed": 4078,
+    "predicate_id": "Random-20",
+    "filter_col": 2,
+    "target_col": 11,
+    "threshold": 2.328,
+    "rows_matched": 14749,
+    "empty_chunks": 0
+  }
+]

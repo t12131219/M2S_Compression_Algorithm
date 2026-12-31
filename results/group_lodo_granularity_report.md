@@ -1,5 +1,7 @@
 # Group-LODO, hygiene, and granularity evaluation
 
+The chunk sweep in this report predates the Round 4 large-chunk estimator change. The current M2S–Parquet results are in the [matched granularity sweep](granularity_tradeoff_report.md).
+
 Every recorded operation passed IEEE-754 uint64 bit-exact verification. Each timed method used one verified warm-up followed by the median of three encode/decode measurements.
 
 ## Group-LODO
