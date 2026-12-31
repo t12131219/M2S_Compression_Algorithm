@@ -9,6 +9,7 @@ from statistics import median
 from time import perf_counter
 
 import numpy as np
+import yaml
 
 from eval_queries_and_multicore import assert_bits
 from benchmark_sprint_batch_1 import EdgeDiagnostic
@@ -17,6 +18,7 @@ from m2s_compress.codecs.native_bridge import NativeQueryStream, encode_parallel
 from m2s_compress.datasets import load_dataset
 
 DATASETS = ("JenaClimate", "Weather", "Electricity", "Traffic", "UCIHydraulic")
+FOREST_DATASETS = (*DATASETS, "ElectricityLD")
 FIXED_ROWS = {"Electricity": 24576, "JenaClimate": 65536, "Traffic": 16384}
 RESULTS = Path(__file__).resolve().parents[1] / "results"
 
@@ -29,11 +31,11 @@ def write_csv(path, records):
         writer.writerows(records)
 
 
-def evaluate(dataset, values, suite, options, rng, trials, oracle=None):
+def evaluate(dataset, values, suite, options, rng, trials, records, oracle=None):
     samples = {label: [] for label in options}
     diagnostics = {label: {} for label in options}
     for trial in range(trials + 1):
-        for label in rng.permutation(list(options)):
+        for order, label in enumerate(rng.permutation(list(options)), 1):
             config = options[label].copy()
             threads = config.pop("threads", 1)
             warm = config.pop("warm_start", None)
@@ -61,9 +63,14 @@ def evaluate(dataset, values, suite, options, rng, trials, oracle=None):
                         negative_gain_wasted_bytes=counts["negative_mv_wasted_bytes"],
                     )
                 extra.update(diagnostics[label][digest])
+            measurement = dict(cr=values.nbytes / len(payload), compressed_bytes=len(payload),
+                               encode_wall_s=seconds, encode_MB_s=values.nbytes / seconds / 1e6, **extra)
+            recorded_options = {"chunk_size": 1024, "threads": 1, **options[label]}
+            records.append(dict(dataset=dataset, suite=suite, variant=label, trial=trial,
+                                execution_order=order, rows=len(values), cols=values.shape[1],
+                                raw_bytes=values.nbytes, verified=True, **recorded_options, **measurement))
             if trial:
-                samples[label].append(dict(cr=values.nbytes / len(payload),
-                                           encode_MB_s=values.nbytes / seconds / 1e6, **extra))
+                samples[label].append(measurement)
     for label, measurements in samples.items():
         config = options[label]
         summary = {key: median(r[key] for r in measurements) for key in measurements[0]}
@@ -76,7 +83,7 @@ def evaluate(dataset, values, suite, options, rng, trials, oracle=None):
                    **{k: v for k, v in config.items() if k not in ("chunk_size", "threads")}, **summary)
 
 
-def report(rows, trials):
+def report(rows, trials, reuse_summary):
     lines = [
         "# Same-input causal ablations", "",
         f"Each suite uses one warm-up and {trials} measured repetitions in seeded randomized order. "
@@ -114,18 +121,24 @@ def report(rows, trials):
             if 512 in pair and 1024 in pair:
                 lines.append(f"- {dataset}, {'Warm-Start' if warm else 'Independent-Segments'} "
                              f"{pair[1024] - pair[512]:+.4f} points.")
+    lines.extend(["", "## Full-corpus forest reuse", "",
+                  "Default M2S-CR at 1,024 rows. The Forest suite above provides timed comparisons.",
+                  "", "| Dataset | Reused | Total | Hit rate |", "| --- | ---: | ---: | ---: |"])
+    for dataset, reused, total in reuse_summary:
+        lines.append(f"| {dataset} | {reused} | {total} | {reused / total:.2%} |")
     return "\n".join(lines) + "\n"
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--datasets", nargs="+", choices=DATASETS, default=DATASETS)
+    parser.add_argument("--datasets", nargs="+", choices=FOREST_DATASETS, default=FOREST_DATASETS)
     parser.add_argument("--trials", type=int, default=5)
     args = parser.parse_args()
     if args.trials < 1:
         parser.error("--trials must be positive")
     rng = np.random.default_rng(42)
     rows = []
+    records = []
     for dataset in args.datasets:
         values = load_dataset(dataset, cache_dir=None)
         print(dataset, values.shape, flush=True)
@@ -136,9 +149,11 @@ def main():
             "Router": {label: dict(router_mode=mode) for label, mode in
                        (("Greedy", "greedy"), ("SlowDecay", "slow_decay"), ("ColumnCache", "column_cache"))},
         }
+        if dataset == "ElectricityLD":
+            suites = {"Forest": suites["Forest"]}
         for suite, options in suites.items():
             oracle = EdgeDiagnostic(values, 1024) if suite == "Shortlist" else None
-            measurements = list(evaluate(dataset, values, suite, options, rng, args.trials, oracle))
+            measurements = list(evaluate(dataset, values, suite, options, rng, args.trials, records, oracle))
             if suite == "Forest":
                 rebuild = next(row for row in measurements if row["variant"] == "Force-Rebuild")
                 for row in measurements:
@@ -152,7 +167,7 @@ def main():
             options = {f"{n}/{threads}/{'Warm-Start' if warm else 'Independent-Segments'}":
                        dict(chunk_size=n, threads=threads, warm_start=warm)
                        for n in (256, 512, 1024, 2048) for threads in (1, 4, 16) for warm in (False, True)}
-            parallel = list(evaluate(dataset, subset, "Parallel", options, rng, args.trials))
+            parallel = list(evaluate(dataset, subset, "Parallel", options, rng, args.trials, records))
             cr = {(r["chunk_size"], r["threads"], r["warm_start"]): r["cr"] for r in parallel}
             for r in parallel:
                 n, threads, warm = (r[k] for k in ("chunk_size", "threads", "warm_start"))
@@ -160,8 +175,21 @@ def main():
                 r["warm_vs_cold_cr_pct"] = 100 * (cr[n, threads, True] / cr[n, threads, False] - 1)
             rows.extend(parallel)
             print("  Parallel complete", flush=True)
+    config = yaml.safe_load((RESULTS.parent / "configs/benchmark_config.yaml").read_text())
+    reuse = []
+    for dataset in config["datasets"]:
+        existing = next((r for r in rows if r["dataset"] == dataset and r["variant"] == "Forest-Reuse"), None)
+        if existing:
+            reused, rebuilt = (int(existing[f"forest_{key}_chunks"]) for key in ("reused", "rebuilt"))
+        else:
+            values = load_dataset(dataset, cache_dir=None, seed=config["seed"])
+            codec = M2SCompressor()
+            codec.encode(values)
+            reused, rebuilt = (codec.stats[f"forest_{key}_chunks"] for key in ("reused", "rebuilt"))
+        reuse.append((dataset, reused, reused + rebuilt))
+    write_csv(RESULTS / "causal_ablations_trials.csv", records)
     write_csv(RESULTS / "causal_ablations_summary.csv", rows)
-    (RESULTS / "causal_ablations_report.md").write_text(report(rows, args.trials), encoding="utf-8")
+    (RESULTS / "causal_ablations_report.md").write_text(report(rows, args.trials, reuse), encoding="utf-8")
 
 
 if __name__ == "__main__":

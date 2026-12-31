@@ -21,7 +21,8 @@ PUBLISHED_CSVS = {
     "query_memory_summary", "sprint_batch_1", "sprint_batch_2", "storage_query_tradeoff_summary",
     "tree_depth_summary", "univariate_sanity_summary",
     "file_formats_summary", "file_formats_method_summary", "causal_ablations_summary",
-    "storage_query_random_q5", "storage_query_trials",
+    "storage_query_random_q5", "storage_query_trials", "causal_ablations_trials", "file_formats_trials",
+    "granularity_tradeoff_summary", "granularity_tradeoff_trials",
 }
 BEGIN = "<!-- wave3-results:start -->"
 END = "<!-- wave3-results:end -->"
@@ -151,18 +152,13 @@ def granularity_tables(csv):
     groups = csv["group_lodo_granularity_summary"]
     lodo = groups[groups.section == "Group-LODO"]
     ref = lodo[lodo.method == "M2S-CR"].set_index("dataset").CR
-    lines = ["### Group holdout and granularity", "",
-             "Group-LODO holds out one of 12 real-world source families or SyntheticDrift. The two air-quality sources are grouped separately as chemical sensors and urban monitoring. The chunk sweep and native-bulk runs use all 18 uncapped inputs.", "",
+    lines = ["### Group holdout and native-bulk baselines", "",
+             "Group-LODO holds out one of 12 real-world source families or SyntheticDrift. The two air-quality sources are grouped separately as chemical sensors and urban monitoring. The native-bulk runs use all 18 uncapped inputs.", "",
              table(("Group-LODO method", "Macro CR", "Pooled CR", "Overall firsts", "Wins vs M2S-CR"), [
         (name, f"{group.CR.mean():.4f}", f"{pooled(group):.4f}",
          sum(group.CR == group.dataset.map(lodo.groupby("dataset").CR.max())),
          sum(group.CR > group.dataset.map(ref)))
         for name, group in lodo.groupby("method") if name.startswith("OfflineTree")
-    ]), ""]
-    sweep = groups[(groups.section == "Chunk-Sweep") & (groups.method == "M2S-CR")]
-    lines += [table(("Rows per chunk", "Macro CR", "Pooled CR", "Mean bpv"), [
-        (int(n), f"{group.CR.mean():.4f}", f"{pooled(group):.4f}", f"{group.bpv.mean():.4f}")
-        for n, group in sweep.groupby("chunk_size")
     ]), ""]
     lines += [table(("Hygiene dataset", "Method", "CR", "Encode MB/s", "MV edge %"), [
         (r.dataset, r.method, f"{r.CR:.4f}", f"{r.encode_MB_s:.2f}", f"{r.mv_edge_pct:.2f}")
@@ -236,11 +232,9 @@ def query_tables(csv):
         depths[np.isinf(depths.depth.astype(float))].set_index("dataset").cr)
     if len(retention) != depths.dataset.nunique() or not np.isfinite(retention).all():
         raise ValueError("Missing matched Star or MST tree-depth rows")
-    memory = csv["query_memory_summary"].set_index("dataset")
-    lines += [f"On the [matched tree-depth inputs](results/tree_depth_report.md), Star retained "
-              f"{retention.min():.2f}–{retention.max():.2f}% of MST CR. All four depths use the "
-              "unified top-16 parent shortlist. Traffic selective column scan was "
-              f"{memory.loc['Traffic', 'query_speedup']:.2f}× faster than full decode of its own stream.", ""]
+    lines += [f"On the matched tree-depth inputs, Star retained {retention.min():.2f}–{retention.max():.2f}% "
+              "of MST CR. All four depths use the unified top-16 parent shortlist. "
+              "[Tree-depth report](results/tree_depth_report.md)", ""]
     return lines, delta
 
 
@@ -269,15 +263,15 @@ def storage_tables(csv):
                 (name, *(group.set_index(group.bandwidth_MB_s.astype(float)).loc[rate, "format"]
                          for rate in (100, 1000, 50000))) for name, group in frontier.groupby("dataset")
             ]), "",
-            table(("Cold Q5 format · P50/P95 ms", *cold.dataset.unique()), [
+            table(("High-pruning cold Q5 · P50/P95 ms", *cold.dataset.unique()), [
         (name, *(f"{float(r.p50_ms):.3f} / {float(r.p95_ms):.3f}"
                  for r in g.set_index("dataset").loc[cold.dataset.unique()].itertuples()))
         for name, g in cold.groupby("format")
-    ]), "", f"Zone-Map storage overhead was {zm.zone_overhead_pct.astype(float).min():.2f}–"
+    ]), "", f"Star Zone-Map storage overhead was {zm.zone_overhead_pct.astype(float).min():.2f}–"
             f"{zm.zone_overhead_pct.astype(float).max():.2f}%. The [storage report](results/storage_query_tradeoff_report.md) "
             "documents 20 seeded predicates per dataset, cache residency checks and the serialized pread-byte plus decode-CPU bandwidth "
-            "model. [Figure 10](results/figures/fig10_storage_query_pareto.png) shows the global latency envelope and 1T/16T crossover markers, "
-            "cold reads and same-input ablations.", ""]
+            "model. [Figure 10](results/figures/fig10_storage_query_pareto.png) shows the capacity–latency frontier, "
+            "random cold Q5 distributions and same-input ablations.", ""]
 
 
 def dynamic_tables(csv):
@@ -474,13 +468,175 @@ def verify_storage_and_causal(csv):
             raise ValueError(f"warm-start delta mismatch for {key}")
 
 
+def verify_round4(csv):
+    from eval_granularity_tradeoff import FORMATS, LENGTHS, QUERIES, QUERY_FORMATS, REGIMES, summarize
+    from eval_storage_query_tradeoff import DATASETS, PARQUET, RANDOM_FORMATS
+    from verify_datasets import source_digest
+
+    config = ROOT / "configs"
+    env = json.loads((config / "environment_manifest.json").read_text())
+    for field, path in {
+        "native_so_sha256": ROOT / "src/m2s_compress/codecs/native/libm2s_codecs.so",
+        "dataset_manifest_sha256": config / "dataset_manifest.json",
+        "benchmark_config_sha256": config / "benchmark_config.yaml",
+    }.items():
+        if env.get(field) != sha256(path.read_bytes()).hexdigest():
+            raise ValueError(f"environment manifest hash mismatch for {path.name}")
+    if env.get("source_snapshot_sha256") != source_digest(ROOT):
+        raise ValueError("environment manifest source snapshot hash mismatch")
+    if not re.fullmatch(r"[0-9a-f]{40}", env.get("base_commit", "")) or not isinstance(env.get("dirty"), bool):
+        raise ValueError("invalid source provenance")
+
+    for summary_name, raw_name, keys, count, metrics in (
+        ("file_formats_summary", "file_formats_trials", ["dataset", "method"], "timed_trials",
+         ("compressed_bytes", "encode_wall_s", "decode_wall_s")),
+        ("causal_ablations_summary", "causal_ablations_trials", ["dataset", "suite", "variant"], "trials",
+         ("compressed_bytes", "encode_wall_s", "encode_MB_s", "cr", "graph_ms", "route_ms",
+          "forest_reused_chunks", "forest_rebuilt_chunks")),
+    ):
+        summary = csv[summary_name].set_index(keys)
+        groups = csv[raw_name].groupby(keys)
+        if set(summary.index) != set(groups.groups) or summary.index.has_duplicates:
+            raise ValueError(f"trial coverage mismatch in {raw_name}")
+        for key, group in groups:
+            row = summary.loc[key]
+            if sorted(group.trial) != list(range(int(row[count]) + 1)):
+                raise ValueError(f"trial count mismatch in {raw_name} for {key}")
+            for field in metrics:
+                if row[field] != "" and not np.isclose(float(row[field]),
+                        group.loc[group.trial.gt(0), field].astype(float).median(), rtol=1e-10):
+                    raise ValueError(f"median mismatch in {raw_name} for {key}/{field}")
+
+    causal = csv["causal_ablations_summary"]
+    reuse = causal[causal.dataset.eq("ElectricityLD") & causal.variant.eq("Forest-Reuse")].iloc[0]
+    if (int(reuse.forest_reused_chunks), int(reuse.forest_rebuilt_chunks)) != (44, 93):
+        raise ValueError("ElectricityLD reuse must reproduce 44/137")
+    raw = csv["granularity_tradeoff_trials"]
+    datasets = json.loads((config / "dataset_manifest.json").read_text())["main"]
+    cap, query = (raw[raw.suite.eq(suite)] for suite in ("Capacity", "Query"))
+    cap_keys = ["dataset", "format", "chunk_size"]
+    query_keys = cap_keys + ["query", "regime"]
+    expected_cap = {(d, f, n) for d in datasets for f in FORMATS for n in LENGTHS}
+    expected_query = {(d, f, n, q, r) for d in DATASETS for f in QUERY_FORMATS
+                      for n in LENGTHS for q in QUERIES for r in REGIMES}
+    for groups, keys in ((cap.groupby(cap_keys), expected_cap), (query.groupby(query_keys), expected_query)):
+        if set(groups.groups) != keys or not groups.trial.apply(lambda g: sorted(g) == [0, 1, 2, 3]).all():
+            raise ValueError("incomplete granularity benchmark matrix")
+    if not raw.raw_bytes.eq(raw.dataset.map({d: info["raw_bytes"] for d, info in datasets.items()})).all():
+        raise ValueError("granularity input sizes differ from dataset manifest")
+    if query.loc[query.regime.eq("Cold file"), "cache_resident_pages"].astype(int).ne(0).any():
+        raise ValueError("granularity cold files began with resident pages")
+    records = [{key: value for key, value in row.items() if value != ""} for row in raw.to_dict("records")]
+    for row in records:
+        for field in ("mv_a_pct", "wall_s", "encode_wall_s", "decode_wall_s"):
+            if field in row:
+                row[field] = float(row[field])
+    keys = ["suite", *query_keys]
+    actual = csv["granularity_tradeoff_summary"].set_index(keys).sort_index()
+    calculated = pd.DataFrame(summarize(records)).astype(object).fillna("").set_index(keys).sort_index()
+    if not actual.index.equals(calculated.index):
+        raise ValueError("granularity summary keys differ from raw trials")
+    for field in calculated:
+        expected, observed = calculated[field], actual[field]
+        valid = expected.ne("")
+        if not valid.equals(observed.ne("")):
+            raise ValueError(f"granularity summary missing values in {field}")
+        if field in {"verified", "execution_path", "pareto"}:
+            equal = observed[valid].astype(str).equals(expected[valid].astype(str))
+        else:
+            equal = np.allclose(observed[valid].astype(float), expected[valid].astype(float), rtol=1e-10)
+        if not equal:
+            raise ValueError(f"granularity summary mismatch in {field}")
+
+    reference = csv["benchmark_summary"].query("method == 'M2S-CR'").set_index("dataset").compressed_bytes
+    measured = cap[cap.format.eq("M2S-CR") & cap.chunk_size.eq(1024)]
+    if reference.sum() != 170_619_382 or not measured.compressed_bytes.eq(measured.dataset.map(reference)).all():
+        raise ValueError("granularity reference disagrees with published dataset bytes")
+    parquet = cap[cap.format.isin(PARQUET) & cap.chunk_size.eq(1024) & cap.trial.eq(0)]
+    parquet_sizes = parquet.set_index(["dataset", "format"]).compressed_bytes
+    storage = csv["storage_query_tradeoff_summary"]
+    stored = storage[storage.format.isin(PARQUET) & storage.regime.eq("Cold pread")
+                     & storage["query"].eq("Q1 Full")].set_index(["dataset", "format"]).stored_bytes
+    files = csv["file_formats_summary"]
+    file_sizes = files[files.method.isin(PARQUET)].set_index(["dataset", "method"]).compressed_bytes
+    for sizes in (stored, file_sizes):
+        if not np.array_equal(sizes.to_numpy(dtype="int64"),
+                              parquet_sizes.loc[list(sizes.index)].to_numpy(dtype="int64")):
+            raise ValueError("Parquet 1,024-row layout bytes differ across studies")
+
+    manifest = pd.DataFrame(json.loads((RESULTS / "storage_query_random_q5_manifest.json").read_text()))
+    keys = ["dataset", "predicate_id"]
+    if len(manifest) != 100 or manifest.duplicated(keys).any() or not manifest.seed.eq(
+            manifest.dataset.map({d: 42 + i * 1009 for i, d in enumerate(DATASETS)})).all():
+        raise ValueError("invalid random Q5 manifest or dataset seeds")
+    random = csv["storage_query_random_q5"]
+    if set(random.groupby(keys).groups) != set(manifest.set_index(keys).index):
+        raise ValueError("random Q5 measurements do not match the manifest")
+    merged = random.merge(manifest, on=keys, suffixes=("", "_manifest"), validate="many_to_one")
+    for field in ("filter_col", "target_col", "threshold", "rows_matched"):
+        if not np.allclose(merged[field].astype(float), merged[f"{field}_manifest"].astype(float), rtol=1e-14):
+            raise ValueError(f"random Q5 {field} differs from the manifest")
+    groups = merged.groupby(keys + ["regime"]).format.agg(list)
+    if len(groups) != 200 or not groups.map(lambda formats: sorted(formats) == sorted(RANDOM_FORMATS)).all():
+        raise ValueError("missing random Q5 layout or regime")
+
+    uni = csv["univariate_sanity_summary"]
+    framed = uni[uni.same_framing_bpv.ne("")]
+    if uni.loc[uni.same_framing_bpv.eq(""), "gap_to_best_fixed_bpv"].ne("").any() or not np.allclose(
+        framed.gap_to_best_fixed_bpv.astype(float),
+        framed.same_framing_bpv.astype(float) - framed.best_fixed_same_framing_bpv.astype(float),
+    ):
+        raise ValueError("univariate gap must use same-framing bpv")
+    traffic = csv["query_memory_summary"].set_index("dataset").loc["Traffic"]
+    if (traffic.rows, traffic.channels, traffic.query_verified_chunks) != (17544, 862, 18):
+        raise ValueError("query/memory Traffic row does not cover the full workload")
+
+
+def round4_tables(csv):
+    summary = csv["granularity_tradeoff_summary"]
+    pooled = summary[summary.dataset.eq("All")]
+    electricity = summary[summary.dataset.eq("ElectricityLD") & summary.format.eq("M2S-CR")]
+    memory = csv["query_memory_summary"].set_index("dataset").loc["Traffic"]
+    uni = csv["univariate_sanity_summary"].query("method == 'M2S-CR'")
+    gap = uni.groupby("suite").gap_to_best_fixed_bpv.apply(lambda values: values.astype(float).mean())
+    rates = pooled.pivot(index="chunk_size", columns="format", values="pooled_cr")
+    random = csv["storage_query_random_q5"]
+    random = random[random.format.isin(("M2S-Star-ZM", "ALP-ZM"))].pivot(
+        index=["dataset", "predicate_id", "regime"], columns="format", values="p50_ms")
+    wins = (random["M2S-Star-ZM"] < random["ALP-ZM"]).groupby("regime").sum()
+    return [
+        "### Matched chunk and row-group sweep", "",
+        table(("Rows", *rates.columns), [(f"{n:,}", *(f"{float(value):.4f}" for value in row))
+                                        for n, row in rates.iterrows()]), "",
+        "Values are pooled compression ratios across 18 uncapped datasets. The sweep also reports "
+        "encode and decode throughput and Q1/Q3/Q5 across five full datasets. The Parquet query path "
+        "preloads metadata and uses Arrow C++ compute. [Sweep report](results/granularity_tradeoff_report.md) "
+        "· [Figure 11](results/figures/fig11_fullscale_and_file_formats.png)", "",
+        "ElectricityLD M2S-CR bytes at 1,024 / 2,048 / 4,096 / 16,384 / 65,536 rows are "
+        + " / ".join(f"{int(row.compressed_bytes):,}" for row in electricity.sort_values("chunk_size").itertuples())
+        + ".", "",
+        f"Full Traffic ({memory.rows:,} × {memory.channels}) measured {memory.query_speedup:.2f}× "
+        f"single-column scan speedup over decoding its stream and {memory.peak_kb_per_stream / 1024:.2f} MiB "
+        "peak traced Python allocations. [Query and memory report](results/query_memory_report.md)", "",
+        f"The mean univariate M2S-CR gap to the same-framing fixed oracle was {gap['Suite1']:.3f} bpv "
+        f"in Suite 1 and {gap['Suite2']:.3f} bpv in Suite 2.", "",
+        f"The fixed 100-predicate Random Q5 workload covers nine native layouts. Star-ZM beat ALP-ZM "
+        f"on {wins['Hot']}/100 hot and {wins['Cold pread']}/100 cold predicates by median latency. "
+        "[Predicate manifest](results/storage_query_random_q5_manifest.json)", "",
+        f"At 65,536 rows, M2S-CR achieved {float(rates.loc[65536, 'M2S-CR']):.4f}× pooled CR, "
+        f"and Parquet-Zstd-Dict achieved {float(rates.loc[65536, 'Parquet-Zstd-Dict']):.4f}×. "
+        "Parquet-Zstd-Dict had the higher macro CR at that size. "
+        "[Granularity report](results/granularity_tradeoff_report.md)", "",
+    ]
+
+
 def format_and_causal_tables(csv):
     formats = csv["file_formats_method_summary"]
     causal = csv["causal_ablations_summary"]
     shortlist = causal[causal.suite.eq("Shortlist") & causal.dataset.eq("Traffic")].set_index("variant")
     warm = causal[causal.suite.eq("Parallel") & causal.dataset.eq("Electricity") &
                   causal.threads.eq(16) & causal.warm_start.astype(str).eq("True")]
-    reuse = causal[causal.variant.eq("Forest-Reuse")].reuse_hit_pct.astype(float)
+    reuse = causal[causal.dataset.eq("ElectricityLD") & causal.variant.eq("Forest-Reuse")].iloc[0]
     return ["### File-format comparison", "",
             table(("Format", "Single-column access", "Macro CR", "Pooled CR", "Mean bpv",
                    "Equal-weight encode/decode MB/s", "Pooled encode/decode MB/s", "W/T/L"), [
@@ -489,7 +645,7 @@ def format_and_causal_tables(csv):
          f"{r.pooled_encode_mbs:.2f} / {r.pooled_decode_mbs:.2f}", f"{r.wins}/{r.ties}/{r.losses}")
         for r in formats.itertuples()
     ]), "", "The requested method list contains 15 formats across four access categories. The file-format report gives codec settings and trial counts. Wins, ties, and losses use compressed bytes versus M2S-CR. [Report](results/file_formats_report.md) · [Figure 11](results/figures/fig11_fullscale_and_file_formats.png)", "",
-            "Blosc2 traded compression ratio for throughput. The archival LZMA runs use preset 3. The Parquet file-format benchmark enables dictionaries for plain Zstd and Snappy. The cold query study uses dictionary-free Parquet with row-group statistics.", "",
+            "Blosc2 traded compression ratio for throughput. The archival LZMA runs use preset 3. The Parquet file-format benchmark enables dictionaries for Zstd-Dict and Snappy. The storage query study names each Parquet encoding and times the PythonFile adapter with metadata opened per file query.", "",
             "### Same-input causal ablations", "",
             table(("Traffic parent shortlist", "Encode MB/s", "CR"), [
                 (name, f"{shortlist.loc[name, 'encode_MB_s']:.2f}", f"{shortlist.loc[name, 'cr']:.4f}")
@@ -497,7 +653,8 @@ def format_and_causal_tables(csv):
             ]), "", table(("Electricity rows/chunk · 24,576 rows · 16T", "Warm-start CR change vs independent"), [
                 (int(r.chunk_size), f"{float(r.warm_vs_cold_cr_pct):+.4f}%")
                 for r in warm.sort_values("chunk_size").itertuples()
-            ]), "", f"Forest-Reuse measured {reuse.min():.2f}–{reuse.max():.2f}% hits. "
+            ]), "", f"ElectricityLD reused 44/137 forests ({float(reuse.reuse_hit_pct):.2f}%) with "
+            f"{float(reuse.graph_speedup_vs_rebuild):.2f}× graph-time speedup over Force-Rebuild. "
             "Greedy, SlowDecay and ColumnCache use the same native engine. [Report](results/causal_ablations_report.md)", ""]
 
 
@@ -521,18 +678,24 @@ def main():
     csv = read_results()
     verify_evidence(csv)
     verify_storage_and_causal(csv)
+    verify_round4(csv)
     benchmark, route, pooled_mb_s = benchmark_tables(csv)
     query, delta = query_tables(csv)
     sync(ROOT / "README.md", benchmark + granularity_tables(csv) + query + storage_tables(csv)
-         + dynamic_tables(csv) + precision_tables(csv) + format_and_causal_tables(csv), args.write)
+         + dynamic_tables(csv) + precision_tables(csv) + format_and_causal_tables(csv) + round4_tables(csv), args.write)
     sync(ROOT / "docs/research_proposal.md", [
         "18 个未截断数据集（760.21 MB）的主基准采用 1 次预热和 5 次随机顺序计时。",
         "所有主基准轮次均按 IEEE-754 uint64 比较。静态 1、10、100 Mbps 的 E2E 使用每轮编码耗时与该轮发送耗时之和的中位数。",
         next(line for line in benchmark if line.startswith("M2S-CR achieved")),
         next(line.replace("(results/", "(../results/") for line in benchmark if "negative-gain" in line),
         "15 种文件格式涵盖 Parquet、Blosc2、FPZIP-2D、整文件压缩以及 M2S/单变量列式布局。",
-        "五个非平铺真实数据集的冷盘 pread 比较使用对等索引和每集 20 个随机 Q5 谓词。模型同时报告 1T、16T 交叉点及全局最短延迟。",
-        "同输入消融覆盖 Top-8/16/32/Full、森林复用、原生路由和 24,576 行 Electricity 上不同块长的 warm-start。",
+        "五个真实数据集的每集 20 个固定随机 Q5 谓词覆盖九种原生布局，并核验冷读前文件页驻留为零。带宽交叉点基于串行 I/O 和 CPU 模型。",
+        "同输入消融覆盖 Top-8/16/32/Full、森林复用、原生路由和 24,576 行 Electricity 上不同块长的 warm-start。ElectricityLD 的森林复用命中率为 44/137（32.12%）。",
+        "M2S 与 Parquet 的粒度比较覆盖 1,024、2,048、4,096、16,384、65,536 行。"
+        "Parquet 查询预载元数据并由 Arrow C++ 执行计算。"
+        "[粒度实验](../results/granularity_tradeoff_report.md)",
+        *[line.replace("(results/", "(../results/") for line in round4_tables(csv)
+          if line.startswith(("Full Traffic", "The mean univariate", "ElectricityLD M2S-CR"))],
         "复现步骤包括第三方依赖获取、主数据及 SDRBench 获取、22 个规范化数组的哈希校验。详见 [环境清单](../configs/environment_manifest.json) 和 [数据集清单](../configs/dataset_manifest.json)。",
         f"M2S-CR 的原生路由耗时为 {route:.3f} μs/实际路由列，汇总编码吞吐为 {pooled_mb_s:.2f} MB/s。",
         f"统一 N=1024 时，Electricity 的 1T→16T 编码压缩率变化为 {delta:+.3%}。",
@@ -555,6 +718,10 @@ def main():
                                   for name, digest in sources.items()):
                 raise ValueError(f"Figure {number} is missing current CSV source digests")
             figure.verify()
+    from generate_figures import VECTOR_FIGURES
+    for name in VECTOR_FIGURES.values():
+        if not (RESULTS / "figures" / "pdf" / name).read_bytes().startswith(b"%PDF-"):
+            raise ValueError(f"Invalid vector figure {name}")
     print(f"PASS: both docs match {len(csv)} published CSVs and fig1–fig11 exist")
 
 

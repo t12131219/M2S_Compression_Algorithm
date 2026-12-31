@@ -32,8 +32,10 @@ FORMATS = {
 
 
 def assert_bits(actual, expected):
-    np.testing.assert_array_equal(np.asarray(actual).view(np.uint64),
-                                  np.asarray(expected).view(np.uint64))
+    actual_bits = np.asarray(actual).view(np.uint64)
+    expected_bits = np.asarray(expected).view(np.uint64)
+    if not np.array_equal(actual_bits, expected_bits):
+        np.testing.assert_array_equal(actual_bits, expected_bits)
 
 
 def assert_sums(actual, expected):

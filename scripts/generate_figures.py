@@ -21,6 +21,13 @@ from codec_families import UNIVARIATE_FAMILIES
 
 RESULTS = Path(__file__).resolve().parents[1] / "results"
 source_digests = {}
+VECTOR_FIGURES = {
+    "fig2_throughput_e2e_pareto.png": "fig_cr_pareto.pdf",
+    "fig3_ablation_and_tree_depth.png": "fig_tree_depth.pdf",
+    "fig8_queries_and_multicore.png": "fig_queries_multicore.pdf",
+    "fig10_storage_query_pareto.png": "fig_storage_random_q5.pdf",
+    "fig11_fullscale_and_file_formats.png": "fig_granularity_formats.pdf",
+}
 BLUE, ORANGE, GREEN, PINK, SKY, VERMILION, BLACK = (
     "#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00", "#253047",
 )
@@ -44,7 +51,7 @@ FAMILIES = {"MV residual": ("mv_a", "mv_b"),
             **{FAMILY_LABELS[key]: members for key, members in UNIVARIATE_FAMILIES.items()}}
 
 plt.rcParams.update({
-    "figure.dpi": 150, "savefig.dpi": 300, "font.family": "DejaVu Sans",
+    "figure.dpi": 150, "savefig.dpi": 300, "pdf.fonttype": 42, "font.family": "DejaVu Sans",
     "font.size": 10, "text.color": BLACK, "axes.labelcolor": BLACK,
     "axes.titlesize": 12, "axes.titleweight": "bold", "axes.spines.top": False,
     "axes.spines.right": False, "axes.edgecolor": "#a0adbd", "axes.axisbelow": True,
@@ -60,6 +67,11 @@ def title(ax, text):
 def save(fig, output, filename):
     fig.savefig(output / filename, dpi=300, facecolor="white",
                 metadata={"BenchmarkSources": json.dumps(source_digests, sort_keys=True)})
+    if filename in VECTOR_FIGURES:
+        vector = output / "pdf"
+        vector.mkdir(exist_ok=True)
+        fig.savefig(vector / VECTOR_FIGURES[filename], facecolor="white",
+                    metadata={"Subject": json.dumps(source_digests, sort_keys=True)})
     plt.close(fig)
 
 
@@ -146,7 +158,10 @@ def fig2(benchmark, ablation, output):
         subset["relative"] = subset["latency"] / subset.groupby("dataset")["latency"].transform("min")
         normalized[bandwidth] = subset.groupby("method")["relative"].mean()
     matrix = pd.DataFrame(normalized).loc[all_methods]
-    image = heat.imshow(matrix, cmap="Blues", aspect="auto", vmin=1.)
+    image = heat.pcolormesh(np.arange(len(PROFILES) + 1) - .5,
+                            np.arange(len(matrix) + 1) - .5, matrix,
+                            cmap="Blues", shading="flat", vmin=1.)
+    heat.invert_yaxis()
     midpoint = (1 + matrix.to_numpy().max()) / 2
     for (i, j), value in np.ndenumerate(matrix.to_numpy()):
         heat.text(j, i, f"{value:.2f}×", ha="center", va="center",
@@ -156,7 +171,8 @@ def fig2(benchmark, ablation, output):
     heat.tick_params(length=0, pad=7)
     title(heat, "b  Mean normalized E2E latency")
     heat.set_xlabel("Uplink profile · 1× is fastest per dataset")
-    fig.colorbar(image, ax=heat, shrink=.82, pad=.04, label="Latency relative to fastest (×)")
+    colorbar = fig.colorbar(image, ax=heat, shrink=.82, pad=.04, label="Latency relative to fastest (×)")
+    colorbar.solids.set_rasterized(False)
     save(fig, output, "fig2_throughput_e2e_pareto.png")
 
 
@@ -350,8 +366,8 @@ def fig6(precision, output):
 
 
 def fig7(univariate, group_lodo, output):
-    fig, (sanity, lodo, sweep) = plt.subplots(1, 3, figsize=(18, 5.2), layout="constrained",
-                                             width_ratios=(1.25, 1, 1))
+    fig, (sanity, lodo) = plt.subplots(1, 2, figsize=(13, 5.2), layout="constrained",
+                                      width_ratios=(1.25, 1))
     methods = {
         "M2S-CR": "M2S-CR", "alp": "ALP", "elf": "Elf", "chimp128": "Chimp128",
         "zstd": "Zstd", "Best-Fixed-Univariate": "Best-Fixed",
@@ -392,24 +408,6 @@ def fig7(univariate, group_lodo, output):
     lodo.legend(ncol=2, fontsize=8, loc="upper center", bbox_to_anchor=(.5, -.11))
     title(lodo, "b   Strict generalization protocol")
 
-    chunk = group_lodo[group_lodo["section"].eq("Chunk-Sweep")]
-    bulk = group_lodo[group_lodo["section"].eq("Native-Bulk")]
-    chunk_sizes = [256, 512, 1024, 2048, 4096]
-    for method, color, marker in zip(("M2S-CR", "Zstd", "ALP", "Chimp128", "FPZIP"),
-                                     (BLACK, VERMILION, BLUE, ORANGE, GREEN), "os^vD", strict=True):
-        series = chunk[chunk["method"].eq(method)].groupby("chunk_size")["CR"].mean()
-        sweep.plot(chunk_sizes, series.loc[chunk_sizes], marker=marker, color=color, label=method)
-        if method in ("Zstd", "ALP"):
-            reference = bulk[bulk["method"].eq(f"{method}-Native-Bulk")]["CR"].mean()
-            sweep.axhline(reference, linestyle="--", color=color, linewidth=1.2,
-                          label=f"{method} Native-Bulk")
-    sweep.set_xscale("log", base=2)
-    sweep.set_xticks(chunk_sizes, list(map(str, chunk_sizes)))
-    sweep.set_xlabel(r"Chunk size $N$ (rows)")
-    sweep.set_ylabel("Macro compression ratio (×)")
-    sweep.grid(axis="y")
-    sweep.legend(ncol=3, fontsize=8, loc="upper center", bbox_to_anchor=(.5, -.11))
-    title(sweep, "c   Chunk-size sweep")
     save(fig, output, "fig7_univariate_and_group_lodo.png")
 
 
@@ -546,101 +544,95 @@ def fig9(phases, dynamic, precision, output):
     save(fig, output, "fig9_dynamic_bypass_and_path_b.png")
 
 
-def fig10(storage, causal, output):
-    fig = plt.figure(figsize=(21, 8), layout="constrained")
-    outer = fig.add_gridspec(1, 3, width_ratios=(1.2, 1.15, 1))
-    scan = outer[0].subgridspec(2, 1)
-    gains = outer[2].subgridspec(2, 1)
+def fig10(storage, random, causal, output):
+    fig = plt.figure(figsize=(22, 7), layout="constrained")
+    outer = fig.add_gridspec(1, 3, width_ratios=(1.1, 1.7, 1))
+    pareto = fig.add_subplot(outer[0])
     cold = fig.add_subplot(outer[1])
-    colors = {"M2S-Star": GREEN, "M2S-MST": PINK, "ALP": BLUE,
-              "Uncompressed-Columnar": BLACK, "Zstd": VERMILION}
-    rates = np.geomspace(100, 50000, 1200)
-    for index, dataset in enumerate(("JenaClimate", "Traffic")):
-        ax = fig.add_subplot(scan[index])
-        rows = storage[storage.dataset.eq(dataset)]
-        model = rows[rows.regime.eq("Bandwidth model") & rows.threads.eq(16)]
-        cpu = rows[rows.regime.eq("Decode CPU") & rows.threads.eq(16)].set_index("format").p50_ms
-        for method, color in colors.items():
-            sample = model[model.format.eq(method)].iloc[0]
-            cost = cpu[method] + sample.model_bytes / (rates * 1000)
-            ax.plot(rates, cost, color=color, label=method.replace("-Columnar", ""))
-        # The global envelope includes indexed variants, even when their curves are omitted.
-        full_costs = [cpu[r.format] + r.model_bytes / (rates * 1000)
-                      for r in model.drop_duplicates("format").itertuples()]
-        ax.plot(rates, np.min(full_costs, axis=0), color=BLACK, linestyle="--",
-                linewidth=2, label="Global best (all layouts)")
-        crossing = rows[rows.regime.eq("Crossover")]
-        for r in crossing.itertuples():
-            if "M2S-Star" not in (r.format, r.competitor):
-                continue
-            competitor = r.competitor if r.format == "M2S-Star" else r.format
-            if competitor in colors and 100 <= r.crossover_MB_s <= 50000:
-                ax.axvline(r.crossover_MB_s, color=colors[competitor], lw=1,
-                           linestyle=":" if r.threads == 1 else "-.")
-        ax.text(.03, .04, "Star pairwise crossings\nDotted 1T · Dash-dot 16T",
-                transform=ax.transAxes, fontsize=8)
-        ax.set(xscale="log", yscale="log", ylabel="Latency (ms)", xlim=(100, 50000))
-        title(ax, f"(a) 16T full-scan model · {dataset}" if not index else dataset)
-        ax.grid(axis="y")
-        if index:
-            ax.set_xlabel("Storage bandwidth (MB/s)")
-            ax.legend(ncol=2, fontsize=8, loc="upper center", bbox_to_anchor=(.5, -.18))
-
-    queries = storage[storage.regime.eq("Cold pread") & storage["query"].eq("Q5 Filter-SUM")]
+    gains = outer[2].subgridspec(2, 1, height_ratios=(2, 1))
+    parallel = fig.add_subplot(gains[0])
+    reuse = fig.add_subplot(gains[1])
     datasets = ["JenaClimate", "Weather", "Electricity", "Traffic", "UCIHydraulic"]
-    indexed = {"ALP-ZM": BLUE, "M2S-Uni-ZM": SKY, "M2S-Star-ZM": GREEN,
-               "M2S-MST-ZM": PINK, "Parquet-Zstd": ORANGE, "Parquet-BSS-Zstd": VERMILION}
-    for (method, color), offset in zip(indexed.items(), np.linspace(-.35, .35, len(indexed)), strict=True):
-        rows = queries[queries.format.eq(method)].set_index("dataset").loc[datasets]
-        cold.errorbar(np.arange(len(datasets)) + offset, rows.p50_ms,
-                      yerr=[np.zeros(len(rows)), rows.p95_ms - rows.p50_ms],
-                      color=color, fmt="o", ms=4, capsize=2, label=method)
-    cold.set_xticks(range(len(datasets)), datasets, rotation=22)
-    cold.set(ylabel="Latency (ms) · P50 with P95 upper marker", yscale="log")
-    title(cold, "(b) Indexed cold pread · Q5 Filter-SUM")
-    cold.grid(axis="y")
-    cold.legend(ncol=2, fontsize=8, loc="upper center", bbox_to_anchor=(.5, -.13))
+    indexed = ("ALP-ZM", "Zstd-ZM", "M2S-Uni-ZM", "M2S-Star-ZM", "M2S-MST-ZM")
+    colors = dict(zip(indexed, (BLUE, VERMILION, SKY, GREEN, PINK), strict=True))
+    rows = storage[storage.dataset.eq("Traffic") & storage.regime.eq("Storage-latency Pareto")
+                   & storage.query_regime.eq("Cold pread") & storage["query"].eq("Q5 Filter-SUM")]
+    for row in rows.itertuples():
+        pareto.scatter(row.stored_bytes / 1e6, row.p50_ms, s=29, color=colors.get(row.format, BLACK))
+    frontier = rows[rows.pareto.astype(str).eq("True")].sort_values("stored_bytes")
+    pareto.plot(frontier.stored_bytes / 1e6, frontier.p50_ms, "--", color=BLACK, alpha=.6)
+    crowded = {"M2S-Uni": (25, 4), "M2S-Uni-ZM": (25, -5), "ALP-ZM": (25, -14)}
+    for row in frontier.itertuples():
+        label = row.format
+        if label in crowded:
+            pareto.annotate(label, (row.stored_bytes / 1e6, row.p50_ms),
+                            xytext=crowded[label], textcoords="offset points", fontsize=8,
+                            arrowprops={"arrowstyle": "-", "lw": .55, "color": BLACK})
+        else:
+            raw = label == "Uncompressed-Columnar"
+            pareto.annotate(label, (row.stored_bytes / 1e6, row.p50_ms),
+                            xytext=(-4, -9) if raw else (4, 4), textcoords="offset points",
+                            ha="right" if raw else "left", fontsize=8)
+    pareto.set(xlabel="Stored size (MB)", ylabel="Cold Q5 P50 (ms)", yscale="log")
+    pareto.grid(axis="y")
+    title(pareto, "(a) Capacity–latency frontier · Traffic")
 
-    encode = fig.add_subplot(gains[0])
-    retention = fig.add_subplot(gains[1])
-    shortlist = causal[causal.suite.eq("Shortlist") & causal.dataset.eq("Traffic")].set_index("variant")
-    order = ["Full", "Top-32", "Top-16", "Top-8"]
-    bars = encode.bar(order, shortlist.loc[order, "encode_MB_s"], color=BLUE)
-    encode.bar_label(bars, labels=[f"{cr:.3f}×" for cr in shortlist.loc[order, "cr"]], padding=3)
-    encode.set_ylim(0, 1.2 * shortlist.encode_MB_s.max())
-    encode.set_ylabel("Encode MB/s · CR above bars")
-    title(encode, "(c) Same-input ablations · Traffic shortlist")
-    rows = causal[causal.dataset.eq("Electricity") & causal.suite.eq("Parallel") & causal.threads.eq(16)]
-    lengths = [256, 512, 1024, 2048]
-    delta = [rows.loc[rows.variant.eq(f"{n}/16/Warm-Start"), "warm_vs_cold_cr_pct"].iloc[0] for n in lengths]
-    bars = retention.bar(list(map(str, lengths)), delta, color=[GREEN if x >= 0 else VERMILION for x in delta])
-    retention.bar_label(bars, labels=[f"{value:+.2f}%" for value in delta], padding=3)
-    retention.margins(y=.12)
-    retention.axhline(0, color=BLACK, lw=1)
-    retention.set(xlabel="Rows per chunk", ylabel="Warm-start CR change vs independent (%)")
-    title(retention, "Electricity · 24,576 rows · 16T")
-    for ax in (encode, retention):
-        ax.grid(axis="y")
+    high = storage[storage.regime.eq("Cold pread") & storage["query"].eq("Q5 Filter-SUM")
+                   & storage.predicate_id.eq("High-pruning")].set_index(["dataset", "format"])
+    random = random[random.regime.eq("Cold pread")]
+    ticks = np.arange(len(datasets))
+    jitter = np.random.default_rng(42)
+    for offset, fmt in zip(np.linspace(-.34, .34, len(indexed)), indexed, strict=True):
+        data = [random.loc[random.dataset.eq(name) & random.format.eq(fmt), "p50_ms"] for name in datasets]
+        positions = ticks + offset
+        color = colors[fmt]
+        cold.boxplot(data, positions=positions, widths=.13, manage_ticks=False, showfliers=False,
+                     boxprops={"color": color}, whiskerprops={"color": color},
+                     capprops={"color": color}, medianprops={"color": color, "linewidth": 1.6})
+        for x, samples in zip(positions, data, strict=True):
+            cold.scatter(x + jitter.uniform(-.047, .047, len(samples)), samples,
+                         s=8, color=color, alpha=.42, linewidths=0)
+        cold.scatter(positions, [high.loc[(name, fmt), "p50_ms"] for name in datasets],
+                     marker="D", s=32, color=color, edgecolors=BLACK, linewidths=.6, zorder=4)
+    cold.set_xticks(ticks, datasets, rotation=22)
+    cold.set(ylabel="Predicate median latency (ms)", yscale="log")
+    cold.grid(axis="y")
+    title(cold, "(b) 20 random Q5 predicates per dataset · cold pread")
+    handles = [Line2D([], [], color=color, label=name) for name, color in colors.items()]
+    handles.append(Line2D([], [], color=BLACK, linestyle="none", marker="D", label="High-pruning"))
+    cold.legend(handles=handles, ncol=3, fontsize=8, loc="upper center", bbox_to_anchor=(.5, -.14))
+
+    rows = causal[causal.dataset.eq("Electricity") & causal.suite.eq("Parallel")]
+    for threads, warm, color, label in ((1, False, BLACK, "1T"),
+                                        (16, False, BLUE, "16T independent"),
+                                        (16, True, GREEN, "16T warm-start")):
+        selection = rows[rows.threads.eq(threads) & rows.warm_start.eq(warm)].sort_values("chunk_size")
+        parallel.plot(selection.chunk_size, selection.cr, "o-", color=color, label=label)
+    parallel.set(xscale="log", xlabel="Rows per chunk", ylabel="Compression ratio (×)")
+    parallel.set_xticks((256, 512, 1024, 2048), ("256", "512", "1,024", "2,048"))
+    parallel.xaxis.set_minor_formatter(NullFormatter())
+    parallel.grid(axis="y")
+    parallel.legend(fontsize=8)
+    title(parallel, "(c) Electricity parallel CR · 24,576 rows")
+    forest = causal[causal.dataset.eq("ElectricityLD") & causal.suite.eq("Forest")].set_index("variant")
+    order = ["Force-Rebuild", "Prev-Hint-Only", "Forest-Reuse"]
+    bars = reuse.barh(["Rebuild", "Hint only", "Reuse"], forest.loc[order, "graph_ms"],
+                      color=(BLUE, SKY, GREEN))
+    hits = forest.loc["Forest-Reuse", "reuse_hit_pct"]
+    reuse.bar_label(bars, labels=["", "", f"{hits:.2f}% hits"], padding=3, fontsize=8)
+    reuse.set(xlabel="Median graph time (ms)", xlim=(0, 1.2 * forest.graph_ms.max()))
+    title(reuse, "ElectricityLD forest reuse")
     save(fig, output, "fig10_storage_query_pareto.png")
 
 
-def fig11(benchmark, ablation, formats, methods, output):
-    fig, (corpus, pareto) = plt.subplots(1, 2, figsize=(22, 7), layout="constrained",
-                                         gridspec_kw={"width_ratios": (1.65, 1)})
-    names = ["M2S-CR", "M2S-Uni-Router", "ALP", "Zstd", "Parquet-BSS-Zstd",
-             "Blosc2-BitShuf-Zstd", "WholeFile-Zstd-L3", "FPZIP-2D"]
-    from_main = pd.concat([benchmark[benchmark.method.eq("M2S-CR")],
-                           ablation[ablation.method.eq("M2S-Uni-Router")]])
-    data = pd.concat([from_main, formats[formats.method.isin(names[2:])]])
-    order = from_main.dataset.drop_duplicates().tolist()
-    ratios = data.pivot(index="dataset", columns="method", values="compression_ratio").loc[order, names]
-    grouped(corpus, ratios, (BLACK, GREEN, BLUE, SKY, ORANGE, PINK, VERMILION, "#856D35"), rotation=50)
-    for tick in corpus.get_xticklabels():
-        if tick.get_text().startswith("UCI"):
-            tick.set(color=VERMILION, fontweight="bold")
-    total = from_main.loc[from_main.method.eq("M2S-CR"), "raw_bytes"].sum() / 1e6
-    title(corpus, f"(a) Full-scale compression · {len(order)} datasets · {total:.1f} MB")
-    corpus.legend(ncol=4, fontsize=8, loc="upper center", bbox_to_anchor=(.5, -.33))
+def fig11(methods, granularity, output):
+    fig = plt.figure(figsize=(19, 8), layout="constrained")
+    left, right = fig.add_gridspec(1, 2, width_ratios=(1, 1.15))
+    pareto = fig.add_subplot(left)
+    sweep = right.subgridspec(2, 2)
+    ratios = fig.add_subplot(sweep[0, :])
+    q3 = fig.add_subplot(sweep[1, 0])
+    q5 = fig.add_subplot(sweep[1, 1])
     markers = [("O(1)", "o", BLUE, "O(1) column access"),
                ("RowGroup", "s", ORANGE, "Row-group columnar"),
                ("None", "^", GREEN, "Whole matrix / block")]
@@ -649,7 +641,8 @@ def fig11(benchmark, ablation, formats, methods, output):
         pareto.scatter(rows.pooled_encode_mbs, rows.pooled_cr, marker=marker, color=color, label=label)
     offsets = {"M2S-CR": (7, 6), "M2S-Star-ZM": (7, -12), "WholeFile-Zstd-L3": (5, 8),
                "Blosc2-BitShuf-Zstd": (5, -13), "Parquet-Snappy": (5, -11),
-               "Parquet-BSS-Zstd": (5, 14), "Parquet-Zstd": (5, 10)}
+               "Parquet-BSS-Zstd": (5, 14), "Parquet-Zstd-Dict": (5, 10),
+               "Blosc2-ByteShuf-LZ4": (-105, 6)}
     for row in methods.itertuples():
         pareto.annotate(row.method, (row.pooled_encode_mbs, row.pooled_cr),
                         xytext=offsets.get(row.method, (5, 4)), textcoords="offset points", fontsize=8)
@@ -657,10 +650,39 @@ def fig11(benchmark, ablation, formats, methods, output):
     frontier = frontier[frontier.pooled_cr > frontier.pooled_cr.cummax().shift(fill_value=0)]
     pareto.plot(frontier.pooled_encode_mbs, frontier.pooled_cr, "--", color=BLACK, alpha=.45)
     pareto.set(xscale="log", xlabel="Pooled encode throughput (MB/s)", ylabel="Pooled compression ratio (×)")
-    pareto.margins(x=.22, y=.10)
+    pareto.margins(x=.12, y=.10)
     pareto.grid(axis="y")
     pareto.legend(fontsize=8)
-    title(pareto, "(b) Compression, throughput, and column access")
+    title(pareto, "(a) 15 file formats · 18 full datasets")
+
+    pooled = granularity[granularity.dataset.eq("All")]
+    cold = granularity[granularity.suite.eq("Query") & granularity.regime.eq("Cold file")]
+    colors = {"M2S-CR": BLACK, "M2S-Uni": SKY, "M2S-Star-ZM": GREEN,
+              "Parquet-Zstd-Dict": BLUE, "Parquet-Zstd-Plain": ORANGE, "Parquet-BSS-Zstd": PINK}
+    for fmt, color in colors.items():
+        rows = pooled[pooled.format.eq(fmt)].sort_values("chunk_size")
+        line = "--" if fmt.startswith("Parquet") else "-"
+        ratios.plot(rows.chunk_size, rows.pooled_cr, marker="o", color=color, label=fmt,
+                    linewidth=2.3 if fmt == "M2S-CR" else 1.25,
+                    linestyle=":" if fmt == "M2S-Star-ZM" else line)
+        for ax, query in ((q3, "Q3 Projection 1%"), (q5, "Q5 Filter-SUM")):
+            sample = cold[cold.format.eq(fmt) & cold["query"].eq(query)]
+            if len(sample):
+                latency = sample.groupby("chunk_size").p50_ms.median()
+                ax.plot(latency.index, latency, "o" + line, color=color)
+    for ax in (ratios, q3, q5):
+        ax.set(xscale="log", xlabel="Rows per chunk or row group")
+        lengths = sorted(pooled.chunk_size.unique())
+        ax.set_xticks(lengths, [f"{n // 1024}K" for n in lengths])
+        ax.xaxis.set_minor_formatter(NullFormatter())
+        ax.grid(axis="y")
+    ratios.set_ylabel("Pooled compression ratio (×)")
+    ratios.legend(fontsize=8, ncol=2)
+    q3.set(ylabel="Median cold P50 (ms)", yscale="log")
+    q5.set(yscale="log")
+    title(ratios, "(b) Matched granularity sweep")
+    title(q3, "Q3 · 1% projection")
+    title(q5, "Q5 · Filter-SUM")
     save(fig, output, "fig11_fullscale_and_file_formats.png")
 
 
@@ -683,9 +705,9 @@ def main():
         8: (fig8, ("queries_q1_q7_summary.csv", "multicore_scaling_summary.csv")),
         9: (fig9, ("dynamic_controlled_phases.csv", "dynamic_controlled_summary.csv",
                    "high_precision_path_b_summary.csv")),
-        10: (fig10, ("storage_query_tradeoff_summary.csv", "causal_ablations_summary.csv")),
-        11: (fig11, ("benchmark_summary.csv", "ablation_summary.csv", "file_formats_summary.csv",
-                     "file_formats_method_summary.csv")),
+        10: (fig10, ("storage_query_tradeoff_summary.csv", "storage_query_random_q5.csv",
+                     "causal_ablations_summary.csv")),
+        11: (fig11, ("file_formats_method_summary.csv", "granularity_tradeoff_summary.csv")),
     }
     for number in args.only or figures:
         plot, files = figures[number]

@@ -56,11 +56,11 @@ def decode_fpzip(payload, shape):
     return result
 
 
-def encode_parquet(values, **options):
+def encode_parquet(values, *, row_group_size=N, **options):
     table = pa.Table.from_arrays([pa.array(values[:, i]) for i in range(values.shape[1])],
                                  names=[f"c{i}" for i in range(values.shape[1])])
     sink = pa.BufferOutputStream()
-    pq.write_table(table, sink, row_group_size=N, write_statistics=True, **options)
+    pq.write_table(table, sink, row_group_size=row_group_size, write_statistics=True, **options)
     return sink.getvalue()
 
 
@@ -82,7 +82,7 @@ def methods(shape):
         yield name, access, codec.encode, codec.decode
 
     for name, options in (
-        ("Parquet-Zstd", dict(compression="zstd", compression_level=3, use_dictionary=True)),
+        ("Parquet-Zstd-Dict", dict(compression="zstd", compression_level=3, use_dictionary=True)),
         ("Parquet-BSS-Zstd", dict(compression="zstd", compression_level=3,
                                   use_dictionary=False, use_byte_stream_split=True)),
         ("Parquet-Snappy", dict(compression="snappy", use_dictionary=True)),
@@ -110,13 +110,13 @@ def methods(shape):
     yield whole_matrix("WholeFile-Brotli", partial(brotli.compress, quality=5), brotli.decompress)
 
 
-def measure(values, dataset, rng):
+def measure(values, dataset, rng, records):
     formats = list(methods(values.shape))
     samples = {name: [] for name, *_ in formats}
     canonical_formats = formats.copy()
     for trial in range(4):
         rng.shuffle(formats)
-        for name, access, encode, decode in formats:
+        for order, (name, access, encode, decode) in enumerate(formats, 1):
             repeats = 1 if name in SLOW and values.nbytes > 50_000_000 else 3
             if trial > repeats:
                 continue
@@ -131,6 +131,10 @@ def measure(values, dataset, rng):
             size = len(payload)
             del payload, decoded
             print(f"  {name} {'warm-up' if not trial else trial}: {size:,} B", flush=True)
+            records.append(dict(dataset=dataset, method=name, trial=trial, execution_order=order,
+                                rows=len(values), channels=values.shape[1], raw_bytes=values.nbytes,
+                                compressed_bytes=size, encode_wall_s=encode_s, decode_wall_s=decode_s,
+                                lossless=True))
             if trial:
                 samples[name].append((size, encode_s, decode_s))
     for name, access, *_ in canonical_formats:
@@ -157,15 +161,17 @@ def main():
     config = yaml.safe_load((ROOT / "configs/benchmark_config.yaml").read_text())
     rng = random.Random(config["seed"])
     rows = []
+    records = []
     for name in config["datasets"]:
         values = load_dataset(name, raw_dir=args.raw_dir, cache_dir=args.cache_dir, seed=config["seed"])
         print(f"{name} {values.shape} ({values.nbytes:,} B)", flush=True)
-        rows.extend(measure(values, name, rng))
+        rows.extend(measure(values, name, rng, records))
     access = {r["method"]: r["single_column_access"] for r in rows}
     summary = list(aggregate_methods(rows))
     for row in summary:
         row["single_column_access"] = access[row["method"]]
     args.output_dir.mkdir(parents=True, exist_ok=True)
+    _write_csv(args.output_dir / "file_formats_trials.csv", records, list(records[0]))
     _write_csv(args.output_dir / "file_formats_summary.csv", rows, list(rows[0]))
     _write_csv(args.output_dir / "file_formats_method_summary.csv", summary, list(summary[0]))
     lines = ["# File-format benchmark", "",

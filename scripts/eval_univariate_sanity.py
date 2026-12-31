@@ -126,40 +126,39 @@ def main():
         for codec_name in BASELINES:
             row = evaluate(name, values, codec_name, lambda n=codec_name: get_codec(n))
             baselines.append(row)
-            records.append({"suite": suite, **row, "gap_to_best_fixed_bpv": ""})
         best = min(row["bpv"] for row in baselines)
         winner = min(baselines, key=lambda row: row["bpv"])
         framed_best = min(row["same_framing_bpv"] for row in baselines)
         for row in baselines:
-            row["gap_to_best_fixed_bpv"] = row["bpv"] - best
-        for row in records:
-            if row["suite"] == suite and row["dataset"] == name and row["method"] in BASELINES:
-                row["gap_to_best_fixed_bpv"] = row["bpv"] - best
+            records.append(dict(suite=suite, **row, best_fixed_same_framing_bpv=framed_best,
+                                gap_to_best_fixed_bpv=row["same_framing_bpv"] - framed_best))
         records.append({"suite": suite, "dataset": name, "method": "Best-Fixed-Univariate",
                         "granularity": "chunked-1024", "raw_bytes": values.nbytes,
                         "compressed_bytes": winner["compressed_bytes"], "bpv": best,
                         "raw_payload_bpv": winner["raw_payload_bpv"],
-                        "same_framing_bpv": framed_best,
+                        "same_framing_bpv": framed_best, "best_fixed_same_framing_bpv": framed_best,
                         "framing_bytes": winner["framing_bytes"],
                         "CR": winner["CR"], "encode_MB_s": winner["encode_MB_s"],
                         "decode_MB_s": winner["decode_MB_s"], "mv_edge_activation_ratio": 0.0,
                         "gap_to_best_fixed_bpv": 0.0})
         m2s = evaluate(name, values, "M2S-CR", lambda: M2SCompressor(chunk_size=CHUNK))
-        records.append({"suite": suite, **m2s, "gap_to_best_fixed_bpv": m2s["bpv"] - best})
+        records.append({"suite": suite, **m2s, "gap_to_best_fixed_bpv": m2s["same_framing_bpv"] - framed_best,
+                        "best_fixed_same_framing_bpv": framed_best})
         if suite == "Suite1":
             for codec_name in ("alp", "zstd"):
                 row = evaluate(name, values, f"{codec_name}-native-bulk", lambda n=codec_name: get_codec(n), chunked=False)
-                records.append({"suite": suite, **row, "gap_to_best_fixed_bpv": row["bpv"] - best})
+                records.append({"suite": suite, **row, "gap_to_best_fixed_bpv": "", "best_fixed_same_framing_bpv": ""})
     out = ROOT / "results"
     out.mkdir(parents=True, exist_ok=True)
     with (out / "univariate_sanity_summary.csv").open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=list(records[0]), lineterminator="\n")
         writer.writeheader()
         writer.writerows(records)
-    lines = ["# Univariate sanity evaluation", "", "All methods passed IEEE-754 uint64 bit-exact round trips. Timings use one warm-up and the median of three measured encode/decode runs. Fixed baselines and M2S use independent 1,024-row chunks. Suite 1 also reports full-stream native ALP and Zstd. Same-framing bpv measures verified M2S v4 streams for each fixed codec. The envelope and directory add 36 B for one chunk. Native root payloads can omit redundant row counts inside the envelope. Raw M2S payload bpv excludes only the envelope and directory. The fixed oracle selects the smallest codec separately for each framing.", "", "| Suite | Dataset | Method | Raw payload bpv | Same-framing bpv | CR | Encode MB/s | Decode MB/s | Gap to best fixed bpv |", "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    lines = ["# Univariate sanity evaluation", "", "All methods passed IEEE-754 uint64 bit-exact round trips. Timings use one warm-up and the median of three measured encode/decode runs. Fixed baselines and M2S use independent 1,024-row chunks. Suite 1 also reports full-stream native ALP and Zstd. Same-framing bpv measures verified M2S v4 streams for each fixed codec. The envelope and directory add 36 B for one chunk. Native root payloads can omit redundant row counts inside the envelope. Raw M2S payload bpv excludes only the envelope and directory. The fixed oracle selects the smallest codec separately for each framing. The gap uses same-framing bpv throughout and is blank for the bulk layouts.", "", "| Suite | Dataset | Method | Raw payload bpv | Same-framing bpv | CR | Encode MB/s | Decode MB/s | Gap to best fixed bpv |", "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |"]
     for r in records:
         framed = f"{r['same_framing_bpv']:.5f}" if r["same_framing_bpv"] != "" else "—"
-        lines.append(f"| {r['suite']} | {r['dataset']} | {r['method']} | {r['raw_payload_bpv']:.5f} | {framed} | {r['CR']:.5f} | {r['encode_MB_s']:.3f} | {r['decode_MB_s']:.3f} | {float(r['gap_to_best_fixed_bpv']):.5f} |")
+        gap = f"{r['gap_to_best_fixed_bpv']:.5f}" if r["gap_to_best_fixed_bpv"] != "" else "—"
+        lines.append(f"| {r['suite']} | {r['dataset']} | {r['method']} | {r['raw_payload_bpv']:.5f} | {framed} | {r['CR']:.5f} | {r['encode_MB_s']:.3f} | {r['decode_MB_s']:.3f} | {gap} |")
     (out / "univariate_sanity_report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     for suite in ("Suite1", "Suite2"):
         subset = [r for r in records if r["suite"] == suite and r["method"] == "M2S-CR"]

@@ -4,6 +4,7 @@
 import argparse
 import ctypes as ct
 import io
+import json
 from itertools import combinations
 from math import ceil
 import mmap
@@ -23,8 +24,14 @@ from m2s_compress.codecs.native_bridge import NativeFileQueryStream, NativeQuery
 from m2s_compress.datasets import load_dataset
 
 RAW = "Uncompressed-Columnar"
-PARQUET = ("Parquet-Zstd", "Parquet-BSS-Zstd")
-RANDOM_FORMATS = ("ALP-ZM", "M2S-Uni-ZM", "M2S-Star-ZM", "M2S-MST-ZM")
+PARQUET_OPTIONS = {
+    "Parquet-Zstd-Dict": dict(use_dictionary=True),
+    "Parquet-Zstd-Plain": dict(use_dictionary=False),
+    "Parquet-BSS-Zstd": dict(use_dictionary=False, use_byte_stream_split=True),
+}
+PARQUET = tuple(PARQUET_OPTIONS)
+RANDOM_FORMATS = ("ALP-ZM", "Zstd-ZM", "M2S-Uni-ZM", "M2S-Star-ZM", "M2S-MST-ZM",
+                  "ALP", "M2S-Uni", "M2S-Star", "M2S-MST")
 BANDWIDTHS = (100, 250, 500, 1000, 2000, 5000, 10000, 20000, 50000)
 COUNTERS = ("pread_bytes", "pread_calls", "cols_decoded", "rows_matched", "chunks_pruned_zonemap",
             "chunks_without_target_request", "chunks_target_already_decoded_as_ancestor",
@@ -79,7 +86,7 @@ class PreadSource(io.RawIOBase):
 
 
 def scan_parquet(file, columns, threads=1):
-    table = file.read(columns=[str(col) for col in columns], use_threads=threads > 1)
+    table = file.read(columns=[f"c{col}" for col in columns], use_threads=threads > 1)
     return np.stack([column.to_numpy() for column in table.columns])
 
 
@@ -91,7 +98,7 @@ def filter_parquet(file, predicate, target, threshold):
         if summary is not None and summary.has_min_max and summary.max <= threshold:
             stats["chunks_pruned_zonemap"] += 1
             continue
-        values = file.read_row_group(group, columns=[str(predicate)], use_threads=False)[0].to_numpy()
+        values = file.read_row_group(group, columns=[f"c{predicate}"], use_threads=False)[0].to_numpy()
         stats["cols_decoded"] += 1
         mask = values > threshold
         count = int(mask.sum())
@@ -102,7 +109,7 @@ def filter_parquet(file, predicate, target, threshold):
             stats["chunks_target_payload_actually_avoided"] += predicate != target
             continue
         if target != predicate:
-            values = file.read_row_group(group, columns=[str(target)], use_threads=False)[0].to_numpy()
+            values = file.read_row_group(group, columns=[f"c{target}"], use_threads=False)[0].to_numpy()
             stats["cols_decoded"] += 1
         for value in values[mask]:
             total += float(value)
@@ -141,7 +148,7 @@ def predicate_case(values, predicate, target, threshold):
     expected = 0.
     for value in values[mask, target]:
         expected += float(value)
-    return predicate, target, float(threshold), expected, matches, prunable
+    return int(predicate), int(target), float(threshold), expected, matches, prunable
 
 
 def predicates(values, rng):
@@ -166,12 +173,12 @@ def prepare(directory, values):
     options.update({f"{name}-ZM": dict(kwargs, enable_zone_map=True) for name, kwargs in options.copy().items()})
     formats = (RAW, *options, *PARQUET)
     sizes = {}
-    table = pa.table({str(col): pa.array(column) for col, column in enumerate(values.T)})
+    table = pa.table({f"c{col}": pa.array(column) for col, column in enumerate(values.T)})
     for fmt in formats:
         path = directory / fmt
         if fmt in PARQUET:
-            pq.write_table(table, path, row_group_size=N, compression="zstd", write_statistics=True,
-                           use_dictionary=False, use_byte_stream_split=fmt == PARQUET[1])
+            pq.write_table(table, path, row_group_size=N, compression="zstd", compression_level=3,
+                           write_statistics=True, **PARQUET_OPTIONS[fmt])
         else:
             with path.open("wb") as out:
                 if fmt == RAW:
@@ -217,14 +224,15 @@ def cpu_query(payload, fmt, threads, columns):
     return output, perf_counter() - start
 
 
-def per_dataset(dataset, values, directory, rng, trials):
+def per_dataset(dataset, values, directory, rng, trials, manifest):
     sizes = prepare(directory, values)
     chunks = ceil(len(values) / N)
     common = {}
     streams = {}
     for fmt, size in sizes.items():
         overhead = size - sizes[fmt[:-3]] if fmt.endswith("-ZM") else 0
-        common[fmt] = dict(dataset=dataset, format=fmt, rows=len(values), cols=values.shape[1],
+        boundary = "PyArrow PythonFile / metadata per query" if fmt in PARQUET else "Native C++"
+        common[fmt] = dict(dataset=dataset, format=fmt, execution_path=boundary, rows=len(values), cols=values.shape[1],
                            raw_bytes=values.nbytes, stored_bytes=size, cr=values.nbytes / size,
                            zone_overhead_bytes=overhead, zone_overhead_pct=100 * overhead / (size - overhead))
         if fmt not in PARQUET:
@@ -233,7 +241,13 @@ def per_dataset(dataset, values, directory, rng, trials):
     columns = np.arange(values.shape[1])
     projection = np.sort(rng.choice(columns, ceil(len(columns) * .25), replace=False))
     workload = [("Q1 Full", "", columns), ("Q3 Projection 25%", "", projection)]
-    workload.extend(("Q5 Filter-SUM", label, case) for label, case in predicates(values, rng))
+    seed = 42 + DATASETS.index(dataset) * 1009
+    for label, case in predicates(values, np.random.default_rng(seed)):
+        workload.append(("Q5 Filter-SUM", label, case))
+        if label.startswith("Random-"):
+            manifest.append(dict(dataset=dataset, seed=seed, predicate_id=label,
+                                 filter_col=case[0], target_col=case[1], threshold=case[2],
+                                 rows_matched=case[4], empty_chunks=case[5]))
     for query, label, case in workload:
         formats = RANDOM_FORMATS if label.startswith("Random-") else tuple(sizes)
         metadata = dict(query=query, predicate_id=label)
@@ -256,11 +270,11 @@ def per_dataset(dataset, values, directory, rng, trials):
                     verify(query, case, values, output, stats)
                     if cold and stats["cache_resident_pages"]:
                         raise RuntimeError(f"{dataset}/{fmt}: pages still resident after eviction: {stats}")
-                    if label and (fmt.endswith("-ZM") or fmt in PARQUET):
+                    if label:
                         assert stats["chunks_pruned_zonemap"] <= case[5]
                         stats["zonemap_pruning_rate"] = stats["chunks_pruned_zonemap"] / chunks
                     yield dict(common[fmt], **metadata, regime=regime, threads=1,
-                               trial=trial, execution_order=order, **stats)
+                               trial=trial, execution_order=order, verified=True, **stats)
                     del output
     payloads = {fmt: (NativeRawColumns(values, N) if fmt == RAW else
                       (directory / fmt).read_bytes()) for fmt in sizes}
@@ -275,8 +289,11 @@ def per_dataset(dataset, values, directory, rng, trials):
                 for order, fmt in enumerate(rng.permutation(list(sizes)), start=1):
                     output, elapsed = cpu_query(payloads[fmt], fmt, threads, columns)
                     assert_bits(output, values)
-                    yield dict(common[fmt], query="Q1 Full", predicate_id="", regime="Decode CPU",
-                               threads=threads, trial=trial, execution_order=order, wall_s=elapsed)
+                    record = common[fmt].copy()
+                    if fmt in PARQUET:
+                        record["execution_path"] = "PyArrow BufferReader / metadata per query"
+                    yield dict(record, query="Q1 Full", predicate_id="", regime="Decode CPU",
+                               threads=threads, trial=trial, execution_order=order, wall_s=elapsed, verified=True)
                     del output
     finally:
         pa.set_cpu_count(old_threads)
@@ -348,7 +365,9 @@ def make_report(rows, random, trials):
              "Hot file trials prefault the file into the OS page cache using sequential reads. Cold trials fsync "
              "before the benchmark and require zero file pages resident immediately after POSIX_FADV_DONTNEED. "
              "Parquet uses an instrumented Python file adapter over pread, single-threaded operator execution, "
-             "and row-group statistics for Q5. Both Parquet files disable dictionary encoding. "
+             "and row-group statistics for Q5. All Parquet variants use Zstd level 3 with statistics. "
+             "Dict uses dictionaries, Plain uses plain encoding, and BSS uses byte-stream split. "
+             "The granularity sweep separately measures preloaded metadata and Arrow C++ compute. "
              "Parquet timings include opening its format metadata and Python-driven predicate evaluation. "
              "Native file timings include reading the M2S stream header but exclude opening the file descriptor.", "",
              "The absent-target counter subtracts decoded ancestors from post-filter zero-match chunks. "
@@ -364,6 +383,9 @@ def make_report(rows, random, trials):
                          f"{r['pread_bytes']} | {r['pread_calls']} | " +
                          " | ".join(str(r.get(k, "—")) for k in COUNTERS[-4:]) + " |")
     lines.extend(["", "## Random Q5", "",
+                  "Each dataset contributes 20 seeded predicates sampled from columns with "
+                  "thresholds that select 5–20% of rows. The manifest fixes predicate columns, target "
+                  "columns and thresholds across all nine layouts and both file cache regimes.", "",
                   "| Dataset | Format | Cache | Pruning median | IQR [P25, P75] | P90 | Max | Median predicate P50 ms |",
                   "|" + " --- |" * 8])
     groups = {}
@@ -395,12 +417,15 @@ def main():
         parser.error("--trials must be positive")
     rng = np.random.default_rng(42)
     records = []
+    manifest = []
     for name in args.datasets:
         values = load_dataset(name, cache_dir=None)
         print(name, values.shape, values.nbytes, flush=True)
         with TemporaryDirectory(prefix="m2s-storage-") as directory:
-            records.extend(per_dataset(name, values, Path(directory), rng, args.trials))
+            records.extend(per_dataset(name, values, Path(directory), rng, args.trials, manifest))
         print(f"  {name} complete", flush=True)
+    (RESULTS / "storage_query_random_q5_manifest.json").write_text(
+        json.dumps(manifest, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     summary = list(summarize(records))
     random = [r for r in summary if r["predicate_id"].startswith("Random-")]
     core = [r for r in summary if not r["predicate_id"].startswith("Random-")]

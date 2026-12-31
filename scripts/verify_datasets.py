@@ -5,11 +5,12 @@ import argparse
 import ctypes
 from ctypes.util import find_library
 from hashlib import sha256
-from importlib.metadata import version
+from importlib.metadata import distributions, version
 import json
 from pathlib import Path
 import platform
 import subprocess
+import sys
 
 import numpy as np
 import yaml
@@ -25,6 +26,17 @@ def normalized_record(values):
     values = np.ascontiguousarray(values, dtype="<f8")
     return {"shape": list(values.shape), "dtype": values.dtype.str,
             "raw_bytes": values.nbytes, "sha256": sha256(memoryview(values).cast("B")).hexdigest()}
+
+
+def source_digest(root):
+    manifest = []
+    for directory in ("src", "scripts", "tests"):
+        for path in sorted((root / directory).rglob("*")):
+            if path.is_file() and (path.suffix in {".py", ".sh", ".cpp", ".hpp"} or path.name == "Makefile"):
+                if ".fpzip_build" not in path.parts:
+                    manifest.append((path.relative_to(root).as_posix(), sha256(path.read_bytes()).hexdigest()))
+    manifest.append(("pyproject.toml", sha256((root / "pyproject.toml").read_bytes()).hexdigest()))
+    return sha256(json.dumps(manifest).encode()).hexdigest()
 
 
 def environment():
@@ -51,7 +63,14 @@ def environment():
                       "pyarrow", "blosc2", "brotli", "PyYAML", "matplotlib", "Pillow", "pytest")},
         "libzstd": library_version("zstd", "ZSTD_versionString"),
         "liblz4": library_version("lz4", "LZ4_versionString"),
-        "project_head": command("git", "-C", str(ROOT), "rev-parse", "HEAD"),
+        "base_commit": command("git", "-C", str(ROOT), "rev-parse", "HEAD"),
+        "dirty": bool(command("git", "-C", str(ROOT), "status", "--porcelain")),
+        "source_snapshot_sha256": source_digest(ROOT),
+        "native_so_sha256": sha256((NATIVE / "libm2s_codecs.so").read_bytes()).hexdigest(),
+        "python_executable": sys.executable,
+        "python_environment": dict(sorted(
+            (package.metadata["Name"], package.version) for package in distributions()
+        )),
         "benchmark_config_sha256": sha256((CONFIG / "benchmark_config.yaml").read_bytes()).hexdigest(),
         "third_party": {name: command("git", "-C", str(ROOT / "third_party" / name), "rev-parse", "HEAD")
                         for name in ("ALP", "fpzip", "elf", "chimp")},
