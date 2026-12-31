@@ -99,8 +99,8 @@ def _write_report(path, records, chunk_size):
         f"Each run used {chunk_size:,}-row chunks, the configured dataset row and cell limits, "
         "and the default adaptive routing and residual cost gate. Compression ratios include "
         "stream framing. MV edge percentage is the share of available forest edge slots used.", "",
-        "D=1 uses the existing shortlist of 16 candidate parents per channel. Deeper searches "
-        "consider all correlations above the threshold. The unbounded search honors directional "
+        "D=1, 2, 3 and 0 use the same shortlist of up to 16 candidate parents per channel. "
+        "The unbounded search honors directional "
         "residual eligibility when merging and rooting trees.", "",
         "Each depth uses the same sample of up to 40 columns per dataset. Queries also include "
         "the deepest leaf in any chunk and the column with the largest number of decoded "

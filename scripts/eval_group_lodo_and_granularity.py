@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from m2s_compress import M2SCompressor, make_c3_static_mcc
 from m2s_compress.codecs.base import verify_lossless
 from m2s_compress.codecs.general_codecs import get_codec
+from m2s_compress.codecs.native_bridge import alp_stateful_decode_chunks, alp_stateful_encode_chunks
 from m2s_compress.datasets import DATASETS, PROCESSED_DIR, RAW_DIR, benchmark_row_limit, load_dataset
 from m2s_compress.router.adaptive_router import CANDIDATES
 from m2s_compress.router.baseline_routers import (AdaEdgeMABRouter, BtrBlocksSamplerRouter,
@@ -185,7 +186,7 @@ def run_hygiene(config):
     PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(PROCESSED_DIR / "ElectricityLD_active.npz", values=active)
     methods = [("M2S-CR", lambda: M2SCompressor()), ("M2S-Uni-Router", lambda: M2SCompressor(enable_mv=False)),
-               ("C3-Static-MCC", lambda: make_c3_static_mcc(chunk_size=1024)),
+               ("Static-CrossColumn-ALP", lambda: make_c3_static_mcc(chunk_size=1024)),
                ("ALP", lambda: M2SCompressor(enable_mv=False, enable_router=False, fixed_codec="alp")),
                ("Zstd", lambda: M2SCompressor(enable_mv=False, enable_router=False, fixed_codec="zstd"))]
     for method, factory in methods:
@@ -213,19 +214,35 @@ def run_chunk_sweep(datasets):
     return rows
 
 
+class ALPChunkStream:
+    def __init__(self, reuse):
+        self.reuse = reuse
+
+    def encode(self, column):
+        return alp_stateful_encode_chunks(column, 1024, reuse=self.reuse)
+
+    def decode(self, payload, *, count):
+        return alp_stateful_decode_chunks(payload, count, 1024)
+
+
 def run_native_bulk(datasets):
     rows = []
     for name, values in datasets.items():
         for method, factory, bulk in [
             ("M2S-CR-N1024", lambda: M2SCompressor(chunk_size=1024), False),
             ("M2S-CR-N2048", lambda: M2SCompressor(chunk_size=2048), False),
+            ("ALP-Independent (N=1024)", lambda: ALPChunkStream(reuse=False), True),
+            ("ALP-Stateful", lambda: ALPChunkStream(reuse=True), True),
             ("ALP-Native-Bulk", lambda: get_codec("alp"), True),
             ("Zstd-Native-Bulk", lambda: get_codec("zstd"), True),
             ("Chimp128-Native-Bulk", lambda: get_codec("chimp128"), True),
             ("FPZIP-Native-Bulk", lambda: get_codec("fpzip"), True),
         ]:
             row = measure(name, method, values, factory, native=bulk)
-            row.update(section="Native-Bulk", granularity="native-bulk" if bulk else "chunked")
+            tier = {"ALP-Independent (N=1024)": "Independent-Chunk",
+                    "ALP-Stateful": "Stateful-Streaming"}.get(
+                        method, "Native-Bulk" if bulk else "Independent-Chunk")
+            row.update(section="Native-Bulk", granularity=tier)
             rows.append(row)
         print(f"Native bulk {name} complete", flush=True)
     return rows
@@ -236,7 +253,7 @@ def write_outputs(rows):
     out.mkdir(parents=True, exist_ok=True)
     fields = list(dict.fromkeys(key for row in rows for key in row))
     with (out / "group_lodo_granularity_summary.csv").open("w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=fields)
+        writer = csv.DictWriter(f, fieldnames=fields, lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
     lines = ["# Group-LODO, hygiene, and granularity evaluation", "", "Every recorded operation passed IEEE-754 uint64 bit-exact verification. Each timed method used one verified warm-up followed by the median of three encode/decode measurements.", ""]

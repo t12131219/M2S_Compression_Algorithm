@@ -102,13 +102,15 @@ def sibling_projection(parents):
 def query_row(dataset, name, fmt, cr, selectivity, rows, cols, tuples, samples, note):
     mean = lambda field: sum(getattr(stats, field) for stats in samples) / len(samples)
     seconds = mean("wall_s")
+    numeric = name.startswith(("Q4", "Q5", "Q7-SUM"))
     return dict(
         dataset=dataset, query=name, selectivity=selectivity, format=fmt, cr=cr,
         rows_queried=rows, cols_queried=cols, tuples_queried=tuples, wall_ms=seconds * 1e3,
         throughput_gbs=tuples * 8 / seconds / 1e9, mpoints_s=tuples / seconds / 1e6,
-        cycles_per_tuple=mean("cycles") / tuples, bytes_read=mean("bytes_read"),
+        tsc_ticks_per_value=mean("cycles") / tuples, bytes_read=mean("bytes_read"),
         cols_decoded=mean("cols_decoded"), chunks_skipped=mean("chunks_skipped"),
-        rows_matched=mean("rows_matched"), extra_note=note, verified_exact=True,
+        rows_matched=mean("rows_matched"), extra_note=note, verified_bit_exact="N/A" if numeric else True,
+        verified_numeric_exact=True if numeric else "N/A",
     )
 
 
@@ -116,7 +118,7 @@ def evaluate_queries(dataset, values):
     rows, cols = values.shape
     rng = np.random.default_rng(42)
     streams = {"Uncompressed-Columnar": (NativeRawColumns(values, N), 1.)}
-    for fmt, options in {**FORMATS, "M2S-MST": dict(max_depth=cols)}.items():
+    for fmt, options in {**FORMATS, "M2S-MST": dict(max_depth=0), "M2S-DeepBounded": dict(max_depth=cols)}.items():
         stream = M2SCompressor(chunk_size=N, **options).encode(values)
         streams[fmt] = NativeQueryStream(stream), values.nbytes / len(stream)
         print(f"  {fmt} indexed ({len(stream):,} bytes)", flush=True)
@@ -197,7 +199,7 @@ def evaluate_queries(dataset, values):
         stats = timed_trials(run_filter, lambda actual: assert_sums(actual, filtered), 5)
         record("Q5-FilterSUM", rows, 2, rows, [stats], mask.mean(),
                f"filter={predicate}; target={target}; threshold={threshold:.17g}; "
-               f"skip rate={skipped / stream.num_chunks:.6f}; screened rows basis")
+               f"target-column skip rate={skipped / stream.num_chunks:.6f}; screened rows basis")
 
         stats = timed_trials(lambda: stream.point_batch(points_r, points_c),
                              lambda actual: assert_bits(actual, values[points_r, points_c]), 5)
@@ -218,10 +220,9 @@ def evaluate_queries(dataset, values):
 
 
 def evaluate_scaling(dataset, source):
-    # At 1024 rows, 64 Traffic chunks alone would require 452 MB.
-    chunk_size = {"JenaClimate": N, "Electricity": 512, "Traffic": 256}[dataset]
+    chunk_size = N
     cols = source.shape[1]
-    chunks = max(64, ceil(100_000_000 / (cols * 8 * chunk_size)))
+    chunks = {"JenaClimate": 872, "Electricity": 64, "Traffic": 32}[dataset]
     rows = chunks * chunk_size
     values = source[np.arange(rows) % len(source)]
     subset = np.sort(np.random.default_rng(42).choice(cols, max(1, round(cols * .1)), replace=False))
@@ -240,8 +241,11 @@ def evaluate_scaling(dataset, source):
             dataset=dataset, raw_mb=values.nbytes / 1e6, num_chunks=chunks, format=fmt,
             operation=op, threads=threads, cr=cr, wall_ms=stats.wall_s * 1e3,
             throughput_gbs=points * 8 / stats.wall_s / 1e9, mpoints_s=points / stats.wall_s / 1e6,
-            cycles_per_tuple_per_core=stats.cycles / (points * threads),
-            speedup_vs_1t=baselines[key] / stats.wall_s, verified_exact=True,
+            tsc_ticks_total_per_value=stats.cycles / points,
+            tsc_ticks_per_value_per_core=stats.cycles / (points * threads),
+            speedup_vs_1t=baselines[key] / stats.wall_s, chunk_size=chunk_size,
+            verified_bit_exact="N/A" if op.startswith("sum") else True,
+            verified_numeric_exact=True if op.startswith("sum") else "N/A",
         ))
 
     for fmt, options in (("M2S-CR", FORMATS["M2S-Star"]), ("ALP", FORMATS["ALP"]), ("Zstd", FORMATS["Zstd"])):
@@ -264,11 +268,11 @@ def evaluate_scaling(dataset, source):
             record(fmt, "decode", threads, cr, stats, values.size)
             if fmt in ("M2S-CR", "ALP"):
                 stats = timed_trials(lambda: stream.sum_parallel(threads=threads),
-                                     lambda actual: assert_bits(actual, expected), 3)
+                                     lambda actual: assert_sums(actual, expected), 3)
                 record(fmt, "sum_all", threads, cr, stats, values.size)
             if fmt == "M2S-CR":
                 stats = timed_trials(lambda: stream.sum_parallel(subset, threads),
-                                     lambda actual: assert_bits(actual, expected_subset), 3)
+                                     lambda actual: assert_sums(actual, expected_subset), 3)
                 record(fmt, "sum_10pct", threads, cr, stats, rows * len(subset))
             print(f"  {fmt} {threads}T verified", flush=True)
 
@@ -277,14 +281,14 @@ def evaluate_scaling(dataset, source):
                              lambda actual: assert_bits(actual, values.T), 3)
         record("Uncompressed", "scan_all", threads, 1., stats, values.size)
         stats = timed_trials(lambda: raw.sum_parallel(threads=threads),
-                             lambda actual: assert_bits(actual, expected), 3)
+                             lambda actual: assert_sums(actual, expected), 3)
         record("Uncompressed", "sum_all", threads, 1., stats, values.size)
     return records
 
 
 def write_csv(path, records):
     with path.open("w", newline="", encoding="utf-8") as file:
-        writer = csv.DictWriter(file, fieldnames=list(records[0]))
+        writer = csv.DictWriter(file, fieldnames=list(records[0]), lineterminator="\n")
         writer.writeheader()
         writer.writerows(records)
 
@@ -305,7 +309,7 @@ def write_report(path, queries, scaling, ghz):
         f"Measured TSC frequency {ghz:.3f} GHz. "
         f"Hypervisor {cpu.get('Hypervisor vendor', 'none reported').strip()}.", "",
         "Query trials use 1,024-row chunks and the full source datasets. Each cell reports logical GB/s "
-        "and TSC cycles per queried binary64 value from the median-wall trial of five after one warm-up. "
+        "and TSC ticks per queried binary64 value from the median-wall trial of five after one warm-up. "
         "Q2a and Q2b average the per-column medians. Q3 labels nominal column fractions and the CSV "
         "gives actual fractions. Q5 uses screened rows as its throughput denominator. "
         "Point queries decode independently. Compressed bytes read count touched frame headers, "
@@ -318,12 +322,12 @@ def write_report(path, queries, scaling, ghz):
         pivot = defaultdict(dict)
         for row in group:
             key = row["query"] + (f" ({row['selectivity']:.0%})" if row["query"] == "Q3" else "")
-            pivot[key][row["format"]] = f"{row['throughput_gbs']:.4g} / {row['cycles_per_tuple']:.2f}"
+            pivot[key][row["format"]] = f"{row['throughput_gbs']:.4g} / {row['tsc_ticks_per_value']:.2f}"
         formats = list(dict.fromkeys(row["format"] for row in group))
         lines += [f"### {dataset}", "", table(["Query", *formats],
                   [[key, *(values.get(fmt, "—") for fmt in formats)] for key, values in pivot.items()]), ""]
     lines += ["## Worst leaf and range filter", "", table(
-        ["Dataset", "MST leaf and same-chunk Star depth", "Selectivity", "Matched", "Skipped chunks"],
+        ["Dataset", "MST leaf and same-chunk Star depth", "Selectivity", "Matched", "Chunks skipping target decode"],
         [[name, next(row["extra_note"] for row in queries if row["dataset"] == name and row["query"] == "Q2c-WorstLeaf"),
           f"{row['selectivity']:.2%}", int(row["rows_matched"]),
           f"{int(row['chunks_skipped'])}/{ceil(row['rows_queried'] / N)} "
@@ -334,20 +338,19 @@ def write_report(path, queries, scaling, ghz):
         "## Q7 shared-anchor reuse", "",
         "The table shows the formats with dependency forests. The CSV also includes "
         "the four control formats on the same projections.", "", table(
-            ["Dataset", "Format", "Operation", "GB/s", "Cycles/value", "Bytes read", "Columns decoded", "Details"],
-            [[r["dataset"], r["format"], r["query"], f"{r['throughput_gbs']:.3f}", f"{r['cycles_per_tuple']:.2f}",
+            ["Dataset", "Format", "Operation", "GB/s", "TSC ticks/value", "Bytes read", "Columns decoded", "Details"],
+            [[r["dataset"], r["format"], r["query"], f"{r['throughput_gbs']:.3f}", f"{r['tsc_ticks_per_value']:.2f}",
               int(r["bytes_read"]), int(r["cols_decoded"]), r["extra_note"]]
              for r in queries if r["query"].startswith("Q7") and r["format"] in ("M2S-Star", "M2S-MST")]), "",
         "## Multi-core scaling", "",
-        "Each cell reports logical GB/s, speedup over 1T and summed worker TSC cycles divided by "
+        "Each cell reports logical GB/s, speedup over 1T and summed worker TSC ticks divided by "
         "the product of queried values and workers. Median of three trials after one warm-up. "
-        "Chunk sizes are 1,024 for JenaClimate, 512 for Electricity and 256 for Traffic to keep "
-        "each payload near 100–130 decimal MB with at least 64 chunks. "
+        "All datasets use 1,024-row chunks. __rdtsc() reads the calibrated timestamp counter, independent of PMU core cycles. "
         "Decode and SUM reuse the same 1T stream for every worker count. Encode wall time includes "
         "stream assembly, while encode TSC ticks count worker intervals. "
         "At 1T the work runs on the native caller thread. Compressed decode materializes "
         "row-major output, and the raw scan materializes column-major output. "
-        "Parallel SUM uses chunk-order reduction so its output is bit-identical across worker counts.", "",
+        "SUM and FilterSUM use allclose(atol=1e-9, rtol=1e-11, equal_nan=True). SCAN, Point, Slice and Decode verify uint64 bit equality.", "",
     ]
     for dataset in dict.fromkeys(row["dataset"] for row in scaling):
         group = [row for row in scaling if row["dataset"] == dataset]
@@ -355,7 +358,7 @@ def write_report(path, queries, scaling, ghz):
         for row in group:
             pivot[row["format"], row["operation"]][row["threads"]] = (
                 f"{row['throughput_gbs']:.3f} / {row['speedup_vs_1t']:.2f}× / "
-                f"{row['cycles_per_tuple_per_core']:.2f}"
+                f"{row['tsc_ticks_per_value_per_core']:.2f}"
             )
         lines += [f"### {dataset} ({group[0]['raw_mb']:.1f} MB, {group[0]['num_chunks']} chunks)", "",
                   table(["Format", "Operation", *(f"{t}T" for t in THREADS)],

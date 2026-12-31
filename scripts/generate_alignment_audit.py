@@ -12,9 +12,9 @@ METHOD_PAIRS = (
     ("elf", "elf"), ("alp", "alp"), ("alp_official", "alp"), (None, "patas"),
     ("M2S-CR", "M2S-CR"),
     ("M2S-E2E-10Mbps", "M2S-E2E-10Mbps"), ("M2S-E2E-100Mbps", "M2S-E2E-100Mbps"),
-    ("C3-Static-MCC", "C3-Static-MCC"), ("BtrBlocks-Sampler", "BtrBlocks-Sampler"),
-    ("IoTDB-StaticTree", "IoTDB-StaticTree"), ("AdaEdge-MAB-1Mbps", "AdaEdge-MAB-1Mbps"),
-    ("AdaEdge-MAB", "AdaEdge-MAB"), ("AdaEdge-MAB-100Mbps", "AdaEdge-MAB-100Mbps"),
+    ("C3-Static-MCC", "Static-CrossColumn-ALP"), ("BtrBlocks-Sampler", "Sample-and-Select"),
+    ("IoTDB-StaticTree", "OfflineTree-Standard-LODO"), ("AdaEdge-MAB-1Mbps", "AdaEdge-inspired UCB-1Mbps"),
+    ("AdaEdge-MAB", "AdaEdge-inspired UCB"), ("AdaEdge-MAB-100Mbps", "AdaEdge-inspired UCB-100Mbps"),
 )
 METRICS = ("compression_ratio", "Encode MB/s", "Decode MB/s")
 HIGHLIGHTS = ("BeijingAirQuality", "JenaClimate", "Traffic", "Electricity", "ETTh1")
@@ -63,7 +63,7 @@ def report(before, after):
         "Source CSVs: `pre_alignment_backup/benchmark_summary.csv` and `benchmark_summary.csv`. "
         "The audit pairs datasets by name and checks row counts, channel counts, raw bytes and "
         "bandwidth settings. Means weight the 15 datasets equally. Each cell shows before → after "
-        "with the absolute and relative change in parentheses. AdaEdge-MAB without a suffix is 10 Mbps.", "",
+        "with the absolute and relative change in parentheses. AdaEdge-inspired UCB without a suffix is 10 Mbps.", "",
         "The current native bridge uses the vendored ALP benchmark kernels for Gorilla, Chimp, "
         "Chimp128 and Patas, the upstream ALP and FPZIP integrations, and the repository’s native "
         "C++ Elf implementation. Zstd and LZ4 use their library bindings, with project-side "

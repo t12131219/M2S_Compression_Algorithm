@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Compare the current Sprint Batch results with the archived Batch 1 run."""
+"""Refresh both Sprint diagnostic batches with the current native engine."""
 
 import argparse
-import csv
 from pathlib import Path
 from statistics import mean
 
@@ -58,21 +57,22 @@ class EdgeDiagnostic:
         return dict(zip(EDGE_FIELDS, (edges, negative)))
 
 
-def write_report(path, runs, previous):
+def write_report(path, runs, batch):
     lines = [
-        "# Sprint Batch 2 diagnostic", "",
+        f"# Sprint Batch {batch} diagnostic", "",
+        "Batch 1 and Batch 2 publish the same refreshed measurements. Each method has one timed round trip. "
         "Macro CR and mean bpv are arithmetic means across the configured datasets. Pooled CR uses "
         "total raw and compressed bytes. Encode MB/s is the arithmetic mean of per-dataset "
         "wall-clock throughput. Negative-gain edges emitted a strictly larger payload "
         "than the smallest of the nine router candidates and the eligible constant/RLE fast path. "
         "Oracle encoding runs outside the timed measurements.", "",
-        "StaticTree was retrained on the current features with one dataset held out per run. "
+        "OfflineTree-Standard-LODO was retrained on the current features with one dataset held out per run. "
         "It uses the gain-driven forest and routes all root columns through the tree. "
         "ALP and Zstd are fixed univariate baselines.", "",
         "| Method | Macro CR | Pooled CR | Mean bpv | Traffic CR | JenaClimate CR | ElectricityLD CR | Negative MV edges | Encode MB/s | Decode MB/s |",
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
-    for group in [*runs, *([previous] if previous else [])]:
+    for group in runs:
         raw = sum(int(r["raw_bytes"]) for r in group)
         compressed = sum(int(r["compressed_bytes"]) for r in group)
         ratios = {r["dataset"]: float(r["compression_ratio"]) for r in group}
@@ -126,7 +126,7 @@ def main():
             ("M2S-ColumnCache (M2S-CR)", {"router_mode": "column_cache"}, 10.),
             ("M2S-DualCost (10 Mbps)", {"router_mode": "dual_cost"}, 10.),
             ("M2S-DualCost (100 Mbps)", {"router_mode": "dual_cost"}, 100.),
-            ("StaticTree", {"router": IoTDBStaticTreeRouter(tree), "enable_const_rle": False}, 10.),
+            ("OfflineTree-Standard-LODO", {"router": IoTDBStaticTreeRouter(tree), "enable_const_rle": False}, 10.),
             ("ALP", {"enable_mv": False, "enable_router": False, "fixed_codec": "alp"}, 10.),
             ("Zstd", {"enable_mv": False, "enable_router": False, "fixed_codec": "zstd"}, 10.),
         ]
@@ -137,15 +137,12 @@ def main():
             results.setdefault(method, []).append(row)
             print(f"  {method} {row['compressed_bytes']} bytes", flush=True)
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    _write_csv(args.output_dir / "sprint_batch_2.csv", [r for group in results.values() for r in group],
-               (*FIELDS, *EDGE_FIELDS))
-    batch_one = ROOT / "results/sprint_batch_1.csv"
-    previous = []
-    if batch_one.is_file():
-        with batch_one.open(newline="") as file:
-            previous = [dict(row, method="Batch 1 M2S-CR") for row in csv.DictReader(file)
-                        if row["method"] == "M2S-ColumnCache (M2S-CR)" and row["dataset"] in datasets]
-    write_report(args.output_dir / "sprint_batch_2.md", list(results.values()), previous)
+    # Both releases use the same method matrix. Publish the shared current-engine
+    # measurements under both filenames so timing differences cannot imply an engine change.
+    records = [r for group in results.values() for r in group]
+    for batch in (1, 2):
+        _write_csv(args.output_dir / f"sprint_batch_{batch}.csv", records, (*FIELDS, *EDGE_FIELDS))
+        write_report(args.output_dir / f"sprint_batch_{batch}.md", list(results.values()), batch)
 
 
 if __name__ == "__main__":

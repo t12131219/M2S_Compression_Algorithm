@@ -37,7 +37,7 @@ def evaluate():
         name: partial(M2SCompressor, enable_mv=False, enable_router=False, fixed_codec=name)
         for name in FIXED
     }
-    methods.update({"C3-Static-MCC": make_c3_static_mcc, "M2S-CR": M2SCompressor})
+    methods.update({"Static-CrossColumn-ALP": make_c3_static_mcc, "M2S-CR": M2SCompressor})
     records = []
     for beta in BETAS:
         # Python's binary64 round avoids NumPy's intermediate scale/unscale rounding.
@@ -69,6 +69,13 @@ def evaluate():
 
 def write_report(path, records):
     first, *_, last = (row for row in records if row["method"] == "M2S-CR")
+    def change(label, field):
+        start, end = first[field], last[field]
+        if start == end:
+            return f"{label} stays at {start:.2f}%"
+        verb = "rises" if end > start else "drops"
+        return f"{label} {verb} from {start:.2f}% to {end:.2f}%"
+
     lines = [
         "# Decimal precision sensitivity", "",
         f"100% IEEE-754 uint64 bit-exact verification across {len(records)} runs and "
@@ -86,9 +93,8 @@ def write_report(path, records):
         f"At β={first['beta']}, Path A accounts for {first['path_a_pct']:.2f}% of channel frames. "
         f"At the unrounded endpoint, Path A accounts for {last['path_a_pct']:.2f}%, Path B "
         f"for {last['path_b_pct']:.2f}%, and univariate codecs for {last['univariate_pct']:.2f}%. "
-        f"Across these endpoints, ALP drops from {first['alp_pct']:.2f}% to {last['alp_pct']:.2f}%, "
-        f"while XOR rises from {first['xor_pct']:.2f}% to {last['xor_pct']:.2f}% and Zstd-family "
-        f"selections rise from {first['zstd_pct']:.2f}% to {last['zstd_pct']:.2f}%.", "",
+        f"Across these endpoints, {change('ALP', 'alp_pct')}, {change('XOR', 'xor_pct')}, "
+        f"and {change('Zstd-family share', 'zstd_pct')}.", "",
         "| β | Path A % | Path B % | Univariate % | ALP % | XOR % | FPzip % | Zstd % | LZ4 % | Constant/RLE % |",
         "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]

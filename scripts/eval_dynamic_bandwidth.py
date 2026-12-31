@@ -35,7 +35,7 @@ PHASES = (
 TRACE = tuple((phase, name, bandwidth) for phase, (name, bandwidth) in enumerate(PHASES)
               for _ in range(PHASE_CHUNKS))
 DYNAMIC = "M2S-Dynamic-LinUCB"
-ADAEDGE = "AdaEdge-MAB"
+ADAEDGE = "AdaEdge-inspired UCB"
 ORACLE = "Hindsight-Oracle"
 FIXED = ("alp", "patas", "elf", "chimp128", "fpzip", "delta_shuffle_zstd", "zstd", "lz4")
 METHODS = {
@@ -93,9 +93,9 @@ def make_compressors(dataset, source, training):
         **{method: M2SCompressor(chunk_size=CHUNK_SIZE, **options)
            for method, options in METHODS.items()},
         ADAEDGE: M2SCompressor(chunk_size=CHUNK_SIZE, router=AdaEdgeMABRouter()),
-        "BtrBlocks-Sampler": M2SCompressor(chunk_size=CHUNK_SIZE, router=BtrBlocksSamplerRouter()),
-        "IoTDB-StaticTree": M2SCompressor(chunk_size=CHUNK_SIZE, router=IoTDBStaticTreeRouter(tree)),
-        "C3-Static-MCC": make_c3_static_mcc(CHUNK_SIZE),
+        "Sample-and-Select": M2SCompressor(chunk_size=CHUNK_SIZE, router=BtrBlocksSamplerRouter()),
+        "OfflineTree-Standard-LODO": M2SCompressor(chunk_size=CHUNK_SIZE, router=IoTDBStaticTreeRouter(tree)),
+        "Static-CrossColumn-ALP": make_c3_static_mcc(CHUNK_SIZE),
     }
 
 
@@ -221,8 +221,8 @@ def write_report(path, records, summary):
         "header and end marker. E2E adds compressed bytes divided by the actual uplink in "
         "bytes/s. The oracle takes the fastest measured method per chunk. Cumulative average "
         "regret is the mean excess E2E latency over this oracle through the current chunk.", "",
-        "AdaEdge-MAB receives the live uplink rate. IoTDB-StaticTree excludes the target "
-        "dataset and every source in MixedDomain from its training fold. BtrBlocks-Sampler "
+        "AdaEdge-inspired UCB receives the live uplink rate. OfflineTree-Standard-LODO excludes the target "
+        "dataset and every source in MixedDomain from its training fold. Sample-and-Select "
         "timings include trial encodes on each independently routed column's sketch.", "",
         "| Stream | Method | CR | Mean encode (ms) | Mean E2E (ms) | Final mean regret (ms/chunk) |",
         "| --- | --- | ---: | ---: | ---: | ---: |",
