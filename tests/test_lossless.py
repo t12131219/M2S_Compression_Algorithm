@@ -1410,3 +1410,41 @@ def test_new_uci_full_dataset_roundtrip(name, shape):
     assert values.shape == shape
     codec = M2SCompressor()
     _equal(values, NativeQueryStream(codec.encode(values)).decode_parallel(4)[0])
+
+
+@pytest.mark.parametrize("chunksize", (1024, 2048, 4096, 16384, 65536))
+def test_granularity_bit_exact(chunksize):
+    rows = np.arange(chunksize + 17)
+    trend = np.round(np.sin(rows / 89) * 100, 2)
+    values = np.column_stack([trend, 3 * trend, (rows % 91) / 10, trend.copy()])
+    values[-len(SPECIAL_WORDS):, -1].view(np.uint64)[:] = SPECIAL_WORDS
+    codec = M2SCompressor(chunk_size=chunksize, enable_zone_map=True)
+    payload = codec.encode(values)
+    assert NativeQueryStream(payload).num_chunks == 2
+    _equal(values, codec.decode(payload))
+
+
+def test_sparse_large_chunk_sketch_rejects_spurious_step_regime_edges():
+    rows = 16384
+    shared_regime = 100 * np.sin(np.arange(rows) // 128 / 9)
+    independent_load = np.random.default_rng(71).integers(-16, 17, size=(rows, 64))
+    values = np.round(shared_regime[:, None] + independent_load, 2)
+    codec = M2SCompressor(chunk_size=rows)
+    payload = codec.encode(values)
+    independent = M2SCompressor(chunk_size=rows, enable_mv=False).encode(values)
+    _equal(values, codec.decode(payload))
+    # The old singleton estimator activated over 90% of eligible MV edges.
+    assert codec.stats["mv_edge_activation_ratio"] < 0.15
+    assert len(payload) <= len(independent)
+
+
+def test_native_parallel_queries_one_thread():
+    rows = np.arange(4099, dtype=np.float64)
+    values = np.column_stack([rows, 2 * rows, rows % 11])
+    payload = M2SCompressor(chunk_size=1024).encode(values)
+    stream = NativeQueryStream(payload)
+    decoded, _ = stream.decode_parallel(threads=1)
+    _equal(values, decoded)
+    columns = [2, 0]
+    totals, _ = stream.sum_parallel(columns, threads=1)
+    np.testing.assert_array_equal(totals, values[:, columns].sum(axis=0))

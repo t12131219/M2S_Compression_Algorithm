@@ -22,7 +22,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
-benchmarks = ["pyarrow>=14.0"]
+benchmarks = ["pyarrow>=14.0", "blosc2", "brotli"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

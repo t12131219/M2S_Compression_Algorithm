@@ -340,8 +340,6 @@ void slice(const Index& index, size_t first, size_t end, size_t col, double* out
 template<class Work>
 void parallel(size_t chunks, int threads, Stats& stats, Work work) {
     require(threads >= 1 && threads <= 16);
-    std::vector<std::thread> workers;
-    workers.reserve(threads);
     Stats local[16];
     std::exception_ptr errors[16];
     auto worker = [&](size_t i) {
@@ -351,6 +349,14 @@ void parallel(size_t chunks, int threads, Stats& stats, Work work) {
         catch (...) { errors[i] = std::current_exception(); }
         local[i].cycles = ticks() - start;
     };
+    if (threads == 1) {
+        worker(0);
+        if (errors[0]) std::rethrow_exception(errors[0]);
+        stats.add(local[0]);
+        return;
+    }
+    std::vector<std::thread> workers;
+    workers.reserve(threads);
     try {
         for (int i = 0; i < threads; ++i) workers.emplace_back(worker, i);
     } catch (...) {

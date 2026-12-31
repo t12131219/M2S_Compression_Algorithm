@@ -221,17 +221,27 @@ inline double residual_sketch_cost(const U* anchor, const U* target,
     else
         float_model = mv_b_model(anchor, target, count);
 
-    ResidualBounds whole, block, deltas;
-    size_t block_start = 0, blocks_seen = 0, mini_bits = 0, delta_bits = 0, patches = 0;
-    bool delta_valid = false;
+    // Preserve the routing decisions of the published 1,024-row layout,
+    // including its final partial chunk.
+    const bool legacy_granularity = rows <= 1024;
+    ResidualBounds whole, whole_deltas, block, deltas;
+    size_t block_start = 0, block_samples = 0, delta_block_samples = 0;
+    size_t mini_blocks_seen = 0, delta_blocks_seen = 0, mini_bits = 0, delta_bits = 0;
+    size_t patches = 0;
+    bool whole_deltas_valid = false;
     auto finish_block = [&] {
         size_t length = std::min(residual_block, rows - block_start);
-        mini_bits += block.cost(length);
-        delta_bits += (delta_valid ? deltas : block).cost(length);
-        ++blocks_seen;
+        if (legacy_granularity || block_samples >= 4) {
+            mini_bits += block.cost(length);
+            ++mini_blocks_seen;
+        }
+        if (legacy_granularity || delta_block_samples >= 4) {
+            delta_bits += (delta_block_samples ? deltas : block).cost(length);
+            ++delta_blocks_seen;
+        }
         block = {};
         deltas = {};
-        delta_valid = false;
+        block_samples = delta_block_samples = 0;
     };
     I placeholder = 0;
     bool shuffle = !decimal && allow_zstd_residual;
@@ -254,12 +264,14 @@ inline double residual_sketch_cost(const U* anchor, const U* target,
         if (shuffle) words[i] = U(word) ^ sign;
         whole.add(word);
         block.add(word);
+        ++block_samples;
         auto raw = [&](I residual) { return decimal ? U(residual) : unzigzag(U(residual) ^ sign); };
         if (!i) {
             deltas.add(signed_word(zigzag(raw(word)) ^ sign));
-            delta_valid = true;
+            ++delta_block_samples;
         }
-        if (row + 1 < rows && (shuffle || (row + 1) / residual_block == row / residual_block)) {
+        const bool same_block = (row + 1) / residual_block == row / residual_block;
+        if (row + 1 < rows && (!legacy_granularity || shuffle || same_block)) {
             I next;
             if (decimal) {
                 if (!mv_a_residual(integer_model, x_next[i], y_next[i], next)) next = word;
@@ -267,10 +279,15 @@ inline double residual_sketch_cost(const U* anchor, const U* target,
                 next = mv_b_residual(float_model, anchor_next[i], target_next[i]);
             }
             U delta = zigzag(raw(next) - raw(word));
+            const I delta_word = signed_word(delta ^ sign);
+            if (!legacy_granularity) {
+                whole_deltas.add(delta_word);
+                whole_deltas_valid = true;
+            }
             if (shuffle) delta_words[delta_count++] = delta;
-            if ((row + 1) / residual_block == row / residual_block) {
-                deltas.add(signed_word(delta ^ sign));
-                delta_valid = true;
+            if (same_block) {
+                deltas.add(delta_word);
+                ++delta_block_samples;
             }
         }
     }
@@ -278,7 +295,11 @@ inline double residual_sketch_cost(const U* anchor, const U* target,
     // Large chunks may have gaps between sampled mini-blocks.
     double total_blocks = (rows - 1) / residual_block + 1;
     double residual = std::min(double(whole.cost(rows)),
-                              std::min(mini_bits, delta_bits) * total_blocks / blocks_seen);
+                               whole_deltas_valid ? double(whole_deltas.cost(rows)) : double(whole.cost(rows)));
+    if (mini_blocks_seen)
+        residual = std::min(residual, mini_bits * total_blocks / mini_blocks_seen);
+    if (delta_blocks_seen)
+        residual = std::min(residual, delta_bits * total_blocks / delta_blocks_seen);
     if (shuffle) {
         double rate = std::min(shuffled_sketch_bits(words, count),
                                shuffled_sketch_bits(delta_words, delta_count));
