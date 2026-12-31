@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from m2s_compress.codecs.base import verify_lossless
 from m2s_compress.datasets import PROCESSED_DIR, RAW_DIR, benchmark_row_limit, load_dataset
-from m2s_compress.pipeline import M2SCompressor, _COLUMN, _ROWS, _forest_order
+from m2s_compress.pipeline import M2SCompressor, _CHUNK, _DIRECTORY, _forest_order
 
 from benchmark_verification import verify_chunks
 
@@ -25,10 +25,10 @@ DEPTHS = {1: "1 (Star)", 2: "2", 3: "3", 0: "inf (MST)"}
 
 def _frame_depths(frame, channels):
     parents = []
-    offset = _ROWS.size
+    offset = _CHUNK.size
     for _ in range(channels):
-        _, parent, size = _COLUMN.unpack_from(frame, offset)
-        offset += _COLUMN.size + size
+        _, _, _, parent, _, _ = _DIRECTORY.unpack_from(frame, offset)
+        offset += _DIRECTORY.size
         parents.append(parent)
     depths = np.zeros(channels, dtype=np.int64)
     for column in _forest_order(parents):
@@ -167,7 +167,7 @@ def main():
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
     with (args.output_dir / "tree_depth_summary.csv").open("w", newline="", encoding="utf-8") as out:
-        writer = csv.DictWriter(out, fieldnames=list(records[0]))
+        writer = csv.DictWriter(out, fieldnames=list(records[0]), lineterminator="\n")
         writer.writeheader()
         writer.writerows(records)
     _write_report(args.output_dir / "tree_depth_report.md", records, chunk_size)

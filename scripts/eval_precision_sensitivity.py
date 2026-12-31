@@ -80,7 +80,7 @@ def write_report(path, records):
         "sensors with Gaussian noise (σ=0.002, seed 42). Baselines encode each channel independently "
         "in the same 1,024-row M2S framing. Timings include framing and exclude verification.", "",
         "Routing shares count emitted channel frames. Each run contains 128 channel frames. "
-        "The five univariate families partition the univariate share and use the same total "
+        "The univariate families partition the univariate share and use the same total "
         "denominator as Path A and Path B. XOR includes Elf and Patas.", "",
         "## M2S-CR routing", "",
         f"At β={first['beta']}, Path A accounts for {first['path_a_pct']:.2f}% of channel frames. "
@@ -89,8 +89,8 @@ def write_report(path, records):
         f"Across these endpoints, ALP drops from {first['alp_pct']:.2f}% to {last['alp_pct']:.2f}%, "
         f"while XOR rises from {first['xor_pct']:.2f}% to {last['xor_pct']:.2f}% and Zstd-family "
         f"selections rise from {first['zstd_pct']:.2f}% to {last['zstd_pct']:.2f}%.", "",
-        "| β | Path A % | Path B % | Univariate % | ALP % | XOR % | FPzip % | Zstd % | LZ4 % |",
-        "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| β | Path A % | Path B % | Univariate % | ALP % | XOR % | FPzip % | Zstd % | LZ4 % | Constant/RLE % |",
+        "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for row in records:
         if row["method"] == "M2S-CR":
@@ -112,7 +112,7 @@ def main():
     records = evaluate()
     args.output_dir.mkdir(parents=True, exist_ok=True)
     with (args.output_dir / "precision_sensitivity_summary.csv").open("w", newline="", encoding="utf-8") as out:
-        writer = csv.DictWriter(out, fieldnames=records[0])
+        writer = csv.DictWriter(out, fieldnames=records[0], lineterminator="\n")
         writer.writeheader()
         writer.writerows(records)
     write_report(args.output_dir / "precision_sensitivity_report.md", records)

@@ -31,11 +31,11 @@ FIELDS = (
     "dataset", "method", "rows", "channels", "raw_bytes", "compressed_bytes",
     "compression_ratio", "compressed_fraction", "encode_wall_s", "decode_wall_s",
     "Encode MB/s", "Decode MB/s", "Bits/val", "bandwidth_mbps", "e2e_s", "sketch_s", "mv_s", "route_s", "encode_s",
-    "decode_s", "mv_edge_activation_ratio", "codec_selection_counts", "verified_chunks", "lossless",
+    "graph_s", "fit_s", "pack_s", "decode_s", "mv_edge_activation_ratio", "codec_selection_counts", "verified_chunks", "lossless",
 )
 
 
-def _evaluate(dataset, method, values, codec, bandwidth):
+def _evaluate(dataset, method, values, codec, bandwidth, edge_diagnostic=None):
     start = perf_counter()
     payload = codec.encode(values)
     encode_wall = perf_counter() - start
@@ -57,12 +57,14 @@ def _evaluate(dataset, method, values, codec, bandwidth):
         **codec.stats, "verified_chunks": verified, "lossless": True,
     }
     result["codec_selection_counts"] = json.dumps(result["codec_selection_counts"], sort_keys=True)
+    if edge_diagnostic is not None:
+        result.update(edge_diagnostic(payload))
     return result
 
 
-def _write_csv(path, rows):
+def _write_csv(path, rows, fields=FIELDS):
     with path.open("w", newline="", encoding="utf-8") as file:
-        writer = csv.DictWriter(file, fieldnames=FIELDS)
+        writer = csv.DictWriter(file, fieldnames=fields, lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
 

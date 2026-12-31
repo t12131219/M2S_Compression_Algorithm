@@ -39,18 +39,18 @@ ADAEDGE = "AdaEdge-MAB"
 ORACLE = "Hindsight-Oracle"
 FIXED = ("alp", "patas", "elf", "chimp128", "fpzip", "delta_shuffle_zstd", "zstd", "lz4")
 METHODS = {
-    DYNAMIC: dict(objective="e2e", bandwidth_mbps=TRACE[0][2]),
+    DYNAMIC: dict(objective="e2e", bandwidth_mbps=TRACE[0][2], enable_mv_bypass=True),
     "M2S-Static-CR": dict(objective="cr"),
     "M2S-Static-100Mbps": dict(objective="e2e", bandwidth_mbps=100.0),
     **{name: dict(enable_mv=False, enable_router=False, fixed_codec=name) for name in FIXED},
 }
-CODECS = ("mv_a", "mv_b", *CODEC_REGISTRY)
+CODECS = ("mv_a", "mv_b", "const_rle", *CODEC_REGISTRY)
 DOMAINS = ("ETTh1", "Weather", "ExchangeRate", "JenaClimate", "AirQualityUCI")
 REGIMES = ("Industrial", "Decoupled faults", "Noise", "Coupled wave", "Industrial return")
 
 
-def dataset_chunks(name, count, channels=None):
-    values = load_dataset(name, max_rows=count * CHUNK_SIZE)
+def dataset_chunks(name, count, cache_dir, channels=None):
+    values = load_dataset(name, cache_dir=cache_dir, max_rows=count * CHUNK_SIZE)
     whole_chunks = len(values) // CHUNK_SIZE
     if not whole_chunks:
         raise ValueError(f"{name} has no full {CHUNK_SIZE}-row chunk")
@@ -72,12 +72,12 @@ def synthetic_chunks():
                 yield label, source_chunk, seed, values[start:start + CHUNK_SIZE]
 
 
-def streams():
+def streams(cache_dir):
     for name in ("JenaClimate", "AppliancesEnergy"):
-        yield name, list(dataset_chunks(name, len(TRACE)))
+        yield name, list(dataset_chunks(name, len(TRACE), cache_dir))
     yield "SyntheticDrift", list(synthetic_chunks())
     yield "MixedDomain", [chunk for name in DOMAINS
-                          for chunk in dataset_chunks(name, PHASE_CHUNKS, channels=7)]
+                          for chunk in dataset_chunks(name, PHASE_CHUNKS, cache_dir, channels=7)]
 
 
 def timed_frame(encoder):
@@ -86,13 +86,10 @@ def timed_frame(encoder):
     return frame, perf_counter() - start
 
 
-def evaluate_stream(dataset, source, training):
-    if len(source) != len(TRACE):
-        raise ValueError(f"{dataset}: expected {len(TRACE)} chunks, got {len(source)}")
-    chunks = [chunk for _, _, _, chunk in source]
+def make_compressors(dataset, source, training):
     excluded = {dataset, *(domain for domain, _, _, _ in source)}
     tree = fit_iotdb_tree_lodo(training, excluded)
-    compressors = {
+    return {
         **{method: M2SCompressor(chunk_size=CHUNK_SIZE, **options)
            for method, options in METHODS.items()},
         ADAEDGE: M2SCompressor(chunk_size=CHUNK_SIZE, router=AdaEdgeMABRouter()),
@@ -100,6 +97,15 @@ def evaluate_stream(dataset, source, training):
         "IoTDB-StaticTree": M2SCompressor(chunk_size=CHUNK_SIZE, router=IoTDBStaticTreeRouter(tree)),
         "C3-Static-MCC": make_c3_static_mcc(CHUNK_SIZE),
     }
+
+
+def evaluate_stream(dataset, source, training, *, trace=TRACE, compressors=None,
+                    live_methods=(DYNAMIC, ADAEDGE)):
+    if len(source) != len(trace):
+        raise ValueError(f"{dataset}: expected {len(trace)} chunks, got {len(source)}")
+    chunks = [chunk for _, _, _, chunk in source]
+    if compressors is None:
+        compressors = make_compressors(dataset, source, training)
     encoders = {}
     for method, compressor in compressors.items():
         encoder = compressor.iter_encode(chunks, chunks[0].shape[1])
@@ -109,7 +115,7 @@ def evaluate_stream(dataset, source, training):
     records = []
     methods = tuple(encoders)
     cumulative = dict.fromkeys((*methods, ORACLE), 0.0)
-    for t, (phase, network, bandwidth) in enumerate(TRACE):
+    for t, (phase, network, bandwidth) in enumerate(trace):
         domain, source_chunk, seed, values = source[t]
         metadata = dict(dataset=dataset, chunk=t, phase=phase, network=network,
                         bandwidth_mbps=bandwidth, data_regime=domain, source_chunk=source_chunk,
@@ -120,7 +126,7 @@ def evaluate_stream(dataset, source, training):
         rotation = t % len(methods)
         for method in methods[rotation:] + methods[:rotation]:
             compressor, encoder, frames, header_s = encoders[method]
-            if method in (DYNAMIC, ADAEDGE):
+            if method in live_methods:
                 compressor.set_bandwidth_mbps(bandwidth)
             frame, enc_s = timed_frame(encoder)
             frames.append(frame)
@@ -128,7 +134,7 @@ def evaluate_stream(dataset, source, training):
             if t == 0:
                 compressed_bytes += len(frames[0])
                 enc_s += header_s
-            if t == len(TRACE) - 1:
+            if t == len(trace) - 1:
                 trailer, trailer_s = timed_frame(encoder)
                 frames.append(trailer)
                 compressed_bytes += len(trailer)
@@ -141,6 +147,7 @@ def evaluate_stream(dataset, source, training):
             measured[method] = dict(
                 compressed_bytes=compressed_bytes, enc_s=enc_s, wire_s=wire_s,
                 e2e_s=enc_s + wire_s, mv_edge_activation_ratio=stats["mv_edge_activation_ratio"],
+                mv_bypassed=stats["mv_bypassed"],
                 codec_selection_counts=json.dumps(counts, sort_keys=True),
                 **{f"count_{name}": counts[name] for name in CODECS},
             )
@@ -185,7 +192,7 @@ def summarize(records):
 
 def write_csv(path, rows):
     with path.open("w", newline="", encoding="utf-8") as out:
-        writer = csv.DictWriter(out, fieldnames=rows[0].keys())
+        writer = csv.DictWriter(out, fieldnames=rows[0].keys(), lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
 
@@ -209,7 +216,8 @@ def write_report(path, records, summary):
     lines.extend([
         "", "One encoder per method retains router and forest state across chunks. Fixed codecs "
         "encode each channel independently in the same M2S frame format. Wall-clock encode time "
-        "includes routing and shadow probes. The first and last chunks account for the stream "
+        "includes routing and shadow probes. M2S-Dynamic-LinUCB enables the chunk-level "
+        "dual-cost MV bypass. The first and last chunks account for the stream "
         "header and end marker. E2E adds compressed bytes divided by the actual uplink in "
         "bytes/s. The oracle takes the fastest measured method per chunk. Cumulative average "
         "regret is the mean excess E2E latency over this oracle through the current chunk.", "",
@@ -230,6 +238,7 @@ def write_report(path, records, summary):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, default=ROOT / "results")
+    parser.add_argument("--cache-dir", type=Path, default=None)
     args = parser.parse_args()
     # Initialize native libraries and codec paths ahead of measured frames.
     warmup = np.arange(CHUNK_SIZE, dtype=np.float64)
@@ -239,13 +248,13 @@ def main():
             raise RuntimeError(f"{name} warmup failed bit-exact verification")
     config = yaml.safe_load((ROOT / "configs" / "benchmark_config.yaml").read_text(encoding="utf-8"))
     datasets = {
-        name: load_dataset(name, seed=config.get("seed", 42),
+        name: load_dataset(name, cache_dir=args.cache_dir, seed=config.get("seed", 42),
                            max_rows=benchmark_row_limit(name, config))
         for name in config["datasets"]
     }
     training = build_iotdb_training_table(datasets, CHUNK_SIZE)
     records = []
-    for dataset, source in streams():
+    for dataset, source in streams(args.cache_dir):
         rows = evaluate_stream(dataset, source, training)
         records.extend(rows)
         method_count = len(rows) // len(source) - 1

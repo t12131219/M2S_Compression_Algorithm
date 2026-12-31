@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render the six M2S publication figures from benchmark CSVs."""
+"""Render the M2S publication figures from benchmark CSVs."""
 
 import argparse
 from pathlib import Path
@@ -10,6 +10,7 @@ matplotlib.use("Agg")
 
 from matplotlib import pyplot as plt
 from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
 from matplotlib.ticker import NullFormatter, PercentFormatter
 import numpy as np
 import pandas as pd
@@ -34,8 +35,8 @@ ABLATION_DATA = ("ETTh1", "AppliancesEnergy", "AirQualityUCI", "JenaClimate",
 DYNAMIC = "M2S-Dynamic-LinUCB"
 PROFILES = (1, 10, 100)
 FAMILY_LABELS = {"alp": "ALP", "xor": "XOR", "fpzip": "FPzip",
-                 "zstd": "Zstd family", "lz4": "LZ4 family"}
-FAMILY_COLORS = dict(zip(FAMILY_LABELS, (BLUE, ORANGE, SKY, GREEN, PINK), strict=True))
+                 "zstd": "Zstd family", "lz4": "LZ4 family", "const_rle": "Constant/RLE"}
+FAMILY_COLORS = dict(zip(FAMILY_LABELS, (BLUE, ORANGE, SKY, GREEN, PINK, "#9c755f"), strict=True))
 FAMILIES = {"MV residual": ("mv_a", "mv_b"),
             **{FAMILY_LABELS[key]: members for key, members in UNIVARIATE_FAMILIES.items()}}
 
@@ -342,21 +343,226 @@ def fig6(precision, output):
     save(fig, output, "fig6_precision_sensitivity.png")
 
 
+def fig7(univariate, group_lodo, output):
+    fig, (sanity, lodo, sweep) = plt.subplots(1, 3, figsize=(18, 5.2), layout="constrained",
+                                             width_ratios=(1.25, 1, 1))
+    methods = {
+        "M2S-CR": "M2S-CR", "alp": "ALP", "elf": "Elf", "chimp128": "Chimp128",
+        "zstd": "Zstd", "Best-Fixed-Univariate": "Best-Fixed",
+    }
+    source = univariate[univariate["granularity"].eq("chunked-1024")]
+    suite1 = source[source["suite"].eq("Suite1")].pivot(index="dataset", columns="method", values="bpv")
+    suite2 = source[source["suite"].eq("Suite2")].groupby("method")["bpv"].mean()
+    suite1 = suite1.rename(index={
+        "bitcoin_transactions_f_tw": "Bitcoin", "city_temperature_f_tw": "City temp.",
+        "food_prices_tw": "Food prices", "gov26_tw": "Gov26", "nyc29_tw": "NYC29",
+    })
+    suite1.loc["Suite 2 mean\n(31 datasets)"] = suite2
+    table = suite1[list(methods)].rename(columns=methods)
+    grouped(sanity, table, (BLACK, BLUE, GREEN, ORANGE, VERMILION, PINK))
+    sanity.set_ylabel("Bits per value")
+    sanity.tick_params(axis="x", labelsize=8)
+    sanity.legend(ncol=3, fontsize=8, loc="upper center", bbox_to_anchor=(.5, -.11))
+    title(sanity, r"a   Univariate sanity check ($M=1$)")
+
+    protocol = group_lodo[group_lodo["section"].eq("Group-LODO")]
+    entries = {
+        "ALP": "ALP", "Zstd": "Zstd", "AdaEdge-inspired UCB": "AdaEdge-inspired UCB",
+        "Sample-and-Select": "Sample-and-Select",
+        "OfflineTree-Family-GroupLODO": "OfflineTree · Family Group-LODO",
+        "OfflineTree-Balanced-GroupLODO": "OfflineTree · Balanced Group-LODO",
+        "OfflineTree-Standard-LODO": "OfflineTree · Standard LODO", "M2S-CR": "M2S-CR",
+    }
+    stats = protocol.groupby("method")[["CR", "raw_bytes", "compressed_bytes"]]
+    pooled = stats.sum()
+    positions = np.arange(len(entries))
+    lodo.barh(positions - .18, stats.mean()["CR"].loc[list(entries)], .34, color=BLUE, label="Macro CR")
+    lodo.barh(positions + .18, (pooled["raw_bytes"] / pooled["compressed_bytes"]).loc[list(entries)],
+              .34, color=ORANGE, label="Pooled CR")
+    lodo.set_yticks(positions, list(entries.values()), fontsize=8)
+    lodo.invert_yaxis()
+    lodo.set_xlabel("Compression ratio (×)")
+    lodo.grid(axis="x")
+    lodo.legend(ncol=2, fontsize=8, loc="upper center", bbox_to_anchor=(.5, -.11))
+    title(lodo, "b   Strict generalization protocol")
+
+    chunk = group_lodo[group_lodo["section"].eq("Chunk-Sweep")]
+    bulk = group_lodo[group_lodo["section"].eq("Native-Bulk")]
+    chunk_sizes = [256, 512, 1024, 2048, 4096]
+    for method, color, marker in zip(("M2S-CR", "Zstd", "ALP", "Chimp128", "FPZIP"),
+                                     (BLACK, VERMILION, BLUE, ORANGE, GREEN), "os^vD", strict=True):
+        series = chunk[chunk["method"].eq(method)].groupby("chunk_size")["CR"].mean()
+        sweep.plot(chunk_sizes, series.loc[chunk_sizes], marker=marker, color=color, label=method)
+        if method in ("Zstd", "ALP"):
+            reference = bulk[bulk["method"].eq(f"{method}-Native-Bulk")]["CR"].mean()
+            sweep.axhline(reference, linestyle="--", color=color, linewidth=1.2,
+                          label=f"{method} Native-Bulk")
+    sweep.set_xscale("log", base=2)
+    sweep.set_xticks(chunk_sizes, list(map(str, chunk_sizes)))
+    sweep.set_xlabel(r"Chunk size $N$ (rows)")
+    sweep.set_ylabel("Macro compression ratio (×)")
+    sweep.grid(axis="y")
+    sweep.legend(ncol=3, fontsize=8, loc="upper center", bbox_to_anchor=(.5, -.11))
+    title(sweep, "c   Chunk-size sweep")
+    save(fig, output, "fig7_univariate_and_group_lodo.png")
+
+
+def fig8(queries, scaling, output):
+    fig, (projection, selective, parallel) = plt.subplots(1, 3, figsize=(17.5, 5.3),
+                                                           layout="constrained")
+    traffic = queries[queries["dataset"].eq("Traffic")]
+    fractions = [.01, .05, .10, .25, .50, 1.]
+    methods = {
+        "Uncompressed-Columnar": (BLACK, "o"), "ALP": (BLUE, "^"), "Zstd": (VERMILION, "v"),
+        "M2S-Star": (GREEN, "s"), "M2S-MST": (PINK, "D"),
+    }
+    for method, (color, marker) in methods.items():
+        series = traffic[traffic["query"].eq("Q3") & traffic["format"].eq(method)]
+        projection.plot(series["selectivity"], series["throughput_gbs"], label=method,
+                        color=color, marker=marker)
+    projection.set_xscale("log")
+    projection.set_yscale("log")
+    projection.set_xticks(fractions, [f"{fraction:.0%}" for fraction in fractions])
+    projection.xaxis.set_minor_formatter(NullFormatter())
+    projection.set_xlabel("Projected columns")
+    projection.set_ylabel("Throughput (GB/s)")
+    projection.grid(axis="y", which="both")
+    projection.legend(ncol=2, fontsize=8, loc="upper center", bbox_to_anchor=(.5, -.16))
+    title(projection, "a   Projection on Traffic (862 columns)")
+
+    groups = {
+        "Q2a-Anchor": "Q2a\nAnchor", "Q2b-Dependent": "Q2b\nDependent",
+        "Q2c-WorstLeaf": "Q2c\nWorst leaf", "Q5-FilterSUM": "Q5\nFilter SUM",
+        "Q7-SCAN-Reuse": "Q7 scan\nReuse", "Q7-SCAN-NoReuse": "Q7 scan\nNo reuse",
+    }
+    latency = traffic.pivot_table(index="query", columns="format", values="cycles_per_tuple")
+    latency = latency.loc[list(groups), ["M2S-Star", "M2S-MST"]].rename(index=groups)
+    grouped(selective, latency, (GREEN, PINK))
+    selective.set_ylabel("TSC cycles per queried value")
+    selective.set_yscale("log")
+    selective.tick_params(axis="x", labelsize=8)
+    selective.legend(ncol=2, fontsize=8, loc="upper center", bbox_to_anchor=(.5, -.16))
+    title(selective, "b   Selective query cost on Traffic")
+
+    scaling = scaling[scaling["dataset"].eq("Electricity")]
+    annotations = []
+    for fmt, color in (("M2S-CR", GREEN), ("ALP", BLUE), ("Zstd", VERMILION)):
+        operations = [("encode", "Encode", "o", "--"), ("decode", "Decode", "s", "-")]
+        if fmt == "M2S-CR":
+            operations.append(("sum_all", "SUM", "D", "-."))
+        for op, label, marker, style in operations:
+            series = scaling[scaling["format"].eq(fmt) & scaling["operation"].eq(op)].sort_values("threads")
+            parallel.plot(series["threads"], series["throughput_gbs"], color=color, linestyle=style,
+                          marker=marker, label=f"{fmt} {label}")
+            last = series.iloc[-1]
+            annotations.append((last["throughput_gbs"], last["speedup_vs_1t"], color))
+
+    parallel.set_xscale("log", base=2)
+    parallel.set_xticks([1, 2, 4, 8, 16], ["1", "2", "4", "8", "16"])
+    parallel.set_xlim(.9, 25)
+    top = max(max(line.get_ydata()) for line in parallel.lines)
+    gap = top * .055
+    label_y = -gap
+    for y, speedup, color in sorted(annotations):
+        label_y = max(y, label_y + gap)
+        parallel.annotate(f"{speedup:.1f}×", (16, y), (18.2, label_y), color=color,
+                          va="center", fontsize=8,
+                          arrowprops={"arrowstyle": "-", "color": color, "lw": .7})
+    parallel.set_ylim(0, max(top, label_y) * 1.10)
+    parallel.set_xlabel("Worker threads")
+    parallel.set_ylabel("Throughput (GB/s)")
+    parallel.grid(axis="y")
+    parallel.legend(ncol=2, fontsize=8, loc="upper center", bbox_to_anchor=(.5, -.16))
+    title(parallel, "c   Electricity scaling and 16T speedup")
+    save(fig, output, "fig8_queries_and_multicore.png")
+
+
+def fig9(phases, dynamic, precision, output):
+    dual = "M2S-Dynamic-DualCost"
+    dynamic_methods = (dual, "M2S-Dynamic-NoBypass", "M2S-Static-CR", "ALP", "LZ4", "AdaEdge-inspired UCB")
+    palette = (BLUE, ORANGE, BLACK, GREEN, PINK, VERMILION)
+    fig = plt.figure(figsize=(15, 9.4), layout="constrained")
+    grid = fig.add_gridspec(2, 2, height_ratios=(1, 1.15))
+    ladder = fig.add_subplot(grid[0, :])
+    normalized = fig.add_subplot(grid[1, 0])
+    sdr = fig.add_subplot(grid[1, 1])
+
+    trace = phases[(phases.trace == "A") & (phases.dataset == "Traffic")]
+    for method, color in zip(dynamic_methods, palette, strict=True):
+        rows = trace[trace.method == method].sort_values("phase")
+        boundaries = np.r_[rows.start_chunk, rows.start_chunk.iloc[-1] + rows.chunks.iloc[-1]]
+        ladder.stairs(rows.phase_e2e_ms, boundaries, color=color, label=method,
+                      linewidth=2.4 if method == dual else 1.45)
+        if method == dual:
+            for row in rows.itertuples():
+                if row.mv_bypass_pct:
+                    ladder.axvspan(row.start_chunk, row.start_chunk + row.chunks,
+                                   color=BLUE, alpha=.17 * row.mv_bypass_pct / 100, linewidth=0)
+            centers = rows.start_chunk + rows.chunks / 2
+            rate_axis = ladder.secondary_xaxis("top")
+            rate_axis.set_xticks(centers, [f"{v:g}" for v in rows.bandwidth_mbps])
+            rate_axis.set_xlabel("Uplink rate (Mbps)")
+
+    ladder.set(xlim=(0, 80), yscale="log", xlabel="Chunk index", ylabel="E2E latency (ms/chunk)")
+    ladder.set_title("(a) Traffic bandwidth ladder", loc="left", pad=10, y=1.20)
+    ladder.grid(axis="y", which="both")
+    handles, _ = ladder.get_legend_handles_labels()
+    handles.append(Patch(facecolor=BLUE, alpha=.17, label="MV bypass share (shading)"))
+    ladder.legend(handles=handles, loc="upper center", bbox_to_anchor=(.5, -.21), ncol=7, fontsize=8.5)
+
+    traces = ("A", "B-500Mbps", "B-2Mbps", "C")
+    norm_table = (dynamic[dynamic.dataset == "All"].pivot(
+        index="trace", columns="method", values="macro_phase_norm_e2e")
+        .loc[list(traces), list(dynamic_methods)])
+    norm_table.index = ("A\nBandwidth ladder", "B\n500 Mbps", "B\n2 Mbps", "C\nIndependent drift")
+    grouped(normalized, norm_table, palette)
+    normalized.set_ylabel("Macro phase-normalized E2E (× oracle)")
+    normalized.axhline(1, color=BLACK, linestyle="--", linewidth=1)
+    normalized.grid(axis="y")
+    title(normalized, "(b) Controlled traces")
+    normalized.text(.99, .98, "Lower is better", transform=normalized.transAxes,
+                    ha="right", va="top", fontsize=8.5)
+
+    names = ("S3D-11ch", "Miranda-7ch", "Miranda-16ch", "XGC-dpot-64ch")
+    sdr_methods = ("M2S-CR", "FPZIP", "Delta-Shuffle-Zstd", "Chimp128", "ALP", "Zstd")
+    table = precision.pivot(index="dataset", columns="method", values="cr").loc[list(names), list(sdr_methods)]
+    grouped(sdr, table, (BLUE, ORANGE, GREEN, PINK, SKY, VERMILION))
+    path_b = precision[precision.method == "M2S-CR"].set_index("dataset").path_b_pct
+    for name, bar in zip(names, sdr.containers[0], strict=True):
+        sdr.annotate(f"{path_b[name]:.0f}%", (bar.get_x() + bar.get_width() / 2, bar.get_height()),
+                     xytext=(0, 4), textcoords="offset points", ha="center", va="bottom", fontsize=8)
+    sdr.set_ylim(top=table.to_numpy().max() * 1.17)
+    sdr.grid(axis="y")
+    title(sdr, "(c) SDRBench float64")
+    sdr.text(.99, .98, "Blue bar labels show Path B share", transform=sdr.transAxes,
+             ha="right", va="top", fontsize=8.5)
+    sdr.legend(loc="upper center", bbox_to_anchor=(.5, -.10), ncol=3, fontsize=8.5)
+    save(fig, output, "fig9_dynamic_bypass_and_path_b.png")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results-dir", type=Path, default=RESULTS)
+    parser.add_argument("--only", type=int, choices=range(1, 10), nargs="+")
     args = parser.parse_args()
     results = args.results_dir
     output = results / "figures"
     output.mkdir(parents=True, exist_ok=True)
-    benchmark = pd.read_csv(results / "benchmark_summary.csv")
-    fig1(benchmark, output)
-    fig2(benchmark, output)
-    fig3(pd.read_csv(results / "ablation_summary.csv"),
-         pd.read_csv(results / "tree_depth_summary.csv"), output)
-    fig4(pd.read_csv(results / "dynamic_trace_chunks.csv"), output)
-    fig5(pd.read_csv(results / "query_memory_summary.csv"), output)
-    fig6(pd.read_csv(results / "precision_sensitivity_summary.csv"), output)
+    figures = {
+        1: (fig1, ("benchmark_summary.csv",)),
+        2: (fig2, ("benchmark_summary.csv",)),
+        3: (fig3, ("ablation_summary.csv", "tree_depth_summary.csv")),
+        4: (fig4, ("dynamic_trace_chunks.csv",)),
+        5: (fig5, ("query_memory_summary.csv",)),
+        6: (fig6, ("precision_sensitivity_summary.csv",)),
+        7: (fig7, ("univariate_sanity_summary.csv", "group_lodo_granularity_summary.csv")),
+        8: (fig8, ("queries_q1_q7_summary.csv", "multicore_scaling_summary.csv")),
+        9: (fig9, ("dynamic_controlled_phases.csv", "dynamic_controlled_summary.csv",
+                   "high_precision_path_b_summary.csv")),
+    }
+    for number in args.only or figures:
+        plot, files = figures[number]
+        plot(*(pd.read_csv(results / name) for name in files), output)
 
 
 if __name__ == "__main__":

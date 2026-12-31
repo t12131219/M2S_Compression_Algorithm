@@ -86,11 +86,8 @@ def _evaluate_memory(values, chunk_size):
     chunk_kb = buffer_rows * channels * values.itemsize / KIB
     sketch_kb = min(buffer_rows, SKETCH_SIZE) * channels * values.itemsize / KIB
     forest_kb = channels * np.dtype(np.int32).itemsize / KIB
-    router = compressor.router
-    arm_kb = sum(array.nbytes for array in (
-        router._A_inv, router._response, router._updated, router._ridge_at,
-        router._observed, router._cpu_offsets,
-    )) / KIB
+    # Nine native arms each hold an 8x8 inverse, two response vectors, and two timestamps.
+    arm_kb = 9 * (8 * 8 + 2 * 8 + 2) * np.dtype(np.float64).itemsize / KIB
     return {
         "memory_verified_chunks": verified,
         "peak_kb_per_stream": peak / KIB,
@@ -145,7 +142,7 @@ def _write_report(path, rows):
         "returned the column across all chunks. Full-matrix and selective decodes "
         "were checked by comparing the IEEE-754 words against the input.", "",
         "Read amplification counts decoded column payloads per chunk. The byte "
-        "fraction includes all frame headers read, plus the selected column and "
+        "fraction includes chunk headers and only the directory entries and payloads for the selected column and "
         "any anchor payload. Latencies use wall time on an in-memory stream.", "",
         "| Dataset | Rows | Channels | Queries | Column (ms) | Full (ms) | Speedup | Mean RAF | Max RAF | Bytes read |",
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
@@ -226,7 +223,7 @@ def main():
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
     with (args.output_dir / "query_memory_summary.csv").open("w", newline="", encoding="utf-8") as out:
-        writer = csv.DictWriter(out, fieldnames=list(records[0]))
+        writer = csv.DictWriter(out, fieldnames=list(records[0]), lineterminator="\n")
         writer.writeheader()
         writer.writerows(records)
     _write_report(args.output_dir / "query_memory_report.md", records)

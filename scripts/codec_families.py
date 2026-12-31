@@ -6,4 +6,5 @@ UNIVARIATE_FAMILIES = {
     "fpzip": ("fpzip",),
     "zstd": ("zstd", "shuffle_zstd", "delta_shuffle_zstd"),
     "lz4": ("lz4", "shuffle_lz4"),
+    "const_rle": ("const_rle",),
 }
