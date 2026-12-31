@@ -1,412 +1,520 @@
 # Univariate sanity evaluation
 
-All methods passed IEEE-754 uint64 bit-exact round trips. Timings use one warm-up and the median of three measured encode/decode runs. Fixed baselines and M2S use independent 1,024-row chunks. Suite 1 also reports full-stream native ALP and Zstd.
+All methods passed IEEE-754 uint64 bit-exact round trips. Timings use one warm-up and the median of three measured encode/decode runs. Fixed baselines and M2S use independent 1,024-row chunks. Suite 1 also reports full-stream native ALP and Zstd. Same-framing bpv measures verified M2S v4 streams for each fixed codec. The envelope and directory add 36 B for one chunk. Native root payloads can omit redundant row counts inside the envelope. Raw M2S payload bpv excludes only the envelope and directory. The fixed oracle selects the smallest codec separately for each framing.
 
-| Suite | Dataset | Method | bpv | CR | Encode MB/s | Decode MB/s | Gap to best fixed bpv |
-| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Suite1 | bitcoin_transactions_f_tw | gorilla | 62.76636 | 1.01965 | 640.450 | 536.562 | 25.30127 |
-| Suite1 | bitcoin_transactions_f_tw | chimp | 58.25854 | 1.09855 | 549.179 | 559.943 | 20.79346 |
-| Suite1 | bitcoin_transactions_f_tw | chimp128 | 53.13837 | 1.20440 | 382.988 | 455.075 | 15.67328 |
-| Suite1 | bitcoin_transactions_f_tw | patas | 62.47015 | 1.02449 | 684.961 | 975.475 | 25.00507 |
-| Suite1 | bitcoin_transactions_f_tw | elf | 39.01288 | 1.64048 | 117.103 | 185.590 | 1.54779 |
-| Suite1 | bitcoin_transactions_f_tw | alp | 37.46509 | 1.70826 | 266.646 | 1198.996 | 0.00000 |
-| Suite1 | bitcoin_transactions_f_tw | fpzip | 56.65735 | 1.12960 | 113.139 | 77.285 | 19.19226 |
-| Suite1 | bitcoin_transactions_f_tw | zstd | 48.10950 | 1.33030 | 240.702 | 630.055 | 10.64441 |
-| Suite1 | bitcoin_transactions_f_tw | lz4 | 54.50415 | 1.17422 | 540.456 | 1513.960 | 17.03906 |
-| Suite1 | bitcoin_transactions_f_tw | Best-Fixed-Univariate | 37.46509 | 1.70826 | 266.646 | 1198.996 | 0.00000 |
-| Suite1 | bitcoin_transactions_f_tw | M2S-CR | 39.33710 | 1.62696 | 109.770 | 187.563 | 1.87201 |
-| Suite1 | bitcoin_transactions_f_tw | alp-native-bulk | 36.79907 | 1.73917 | 612.313 | 3542.211 | -0.66602 |
-| Suite1 | bitcoin_transactions_f_tw | zstd-native-bulk | 38.58307 | 1.65876 | 205.266 | 1256.934 | 1.11798 |
-| Suite1 | city_temperature_f_tw | gorilla | 55.20398 | 1.15934 | 616.533 | 653.843 | 44.37756 |
-| Suite1 | city_temperature_f_tw | chimp | 41.66864 | 1.53593 | 455.594 | 599.013 | 30.84222 |
-| Suite1 | city_temperature_f_tw | chimp128 | 20.66107 | 3.09761 | 491.974 | 777.398 | 9.83466 |
-| Suite1 | city_temperature_f_tw | patas | 23.19934 | 2.75870 | 780.724 | 1552.788 | 12.37292 |
-| Suite1 | city_temperature_f_tw | elf | 13.47418 | 4.74982 | 222.903 | 312.929 | 2.64777 |
-| Suite1 | city_temperature_f_tw | alp | 10.82642 | 5.91147 | 334.151 | 2630.700 | 0.00000 |
-| Suite1 | city_temperature_f_tw | fpzip | 45.26752 | 1.41382 | 148.803 | 95.512 | 34.44110 |
-| Suite1 | city_temperature_f_tw | zstd | 14.74200 | 4.34134 | 333.565 | 806.868 | 3.91559 |
-| Suite1 | city_temperature_f_tw | lz4 | 25.84857 | 2.47596 | 679.519 | 1842.584 | 15.02216 |
-| Suite1 | city_temperature_f_tw | Best-Fixed-Univariate | 10.82642 | 5.91147 | 334.151 | 2630.700 | 0.00000 |
-| Suite1 | city_temperature_f_tw | M2S-CR | 10.77570 | 5.93929 | 250.991 | 1873.116 | -0.05072 |
-| Suite1 | city_temperature_f_tw | alp-native-bulk | 10.84485 | 5.90142 | 997.379 | 5904.743 | 0.01843 |
-| Suite1 | city_temperature_f_tw | zstd-native-bulk | 13.96881 | 4.58164 | 406.464 | 1054.384 | 3.14240 |
-| Suite1 | food_prices_tw | gorilla | 36.85455 | 1.73656 | 686.639 | 770.958 | 23.32318 |
-| Suite1 | food_prices_tw | chimp | 30.38629 | 2.10621 | 507.948 | 576.161 | 16.85492 |
-| Suite1 | food_prices_tw | chimp128 | 21.58191 | 2.96545 | 505.954 | 671.769 | 8.05054 |
-| Suite1 | food_prices_tw | patas | 25.24243 | 2.53541 | 654.284 | 1055.124 | 11.71106 |
-| Suite1 | food_prices_tw | elf | 13.53137 | 4.72975 | 192.390 | 287.346 | 0.00000 |
-| Suite1 | food_prices_tw | alp | 18.72852 | 3.41725 | 276.401 | 1987.245 | 5.19714 |
-| Suite1 | food_prices_tw | fpzip | 35.50940 | 1.80234 | 166.819 | 116.963 | 21.97803 |
-| Suite1 | food_prices_tw | zstd | 18.35547 | 3.48670 | 335.512 | 714.597 | 4.82410 |
-| Suite1 | food_prices_tw | lz4 | 25.97528 | 2.46388 | 667.323 | 1860.507 | 12.44391 |
-| Suite1 | food_prices_tw | Best-Fixed-Univariate | 13.53137 | 4.72975 | 192.390 | 287.346 | 0.00000 |
-| Suite1 | food_prices_tw | M2S-CR | 21.84668 | 2.92951 | 297.480 | 557.856 | 8.31531 |
-| Suite1 | food_prices_tw | alp-native-bulk | 18.90344 | 3.38563 | 944.485 | 7528.277 | 5.37207 |
-| Suite1 | food_prices_tw | zstd-native-bulk | 16.51514 | 3.87523 | 367.880 | 988.150 | 2.98376 |
-| Suite1 | gov26_tw | gorilla | 2.81274 | 22.75358 | 1950.901 | 2157.595 | 2.21704 |
-| Suite1 | gov26_tw | chimp | 2.66467 | 24.01796 | 1887.269 | 1662.955 | 2.06897 |
-| Suite1 | gov26_tw | chimp128 | 9.56366 | 6.69200 | 1019.973 | 1143.821 | 8.96796 |
-| Suite1 | gov26_tw | patas | 16.49884 | 3.87906 | 1050.317 | 1971.486 | 15.90314 |
-| Suite1 | gov26_tw | elf | 4.45972 | 14.35069 | 824.140 | 924.792 | 3.86401 |
-| Suite1 | gov26_tw | alp | 0.94458 | 67.75498 | 328.069 | 3119.982 | 0.34888 |
-| Suite1 | gov26_tw | fpzip | 1.47235 | 43.46789 | 681.706 | 517.274 | 0.87665 |
-| Suite1 | gov26_tw | zstd | 0.59570 | 107.43607 | 2271.238 | 2361.057 | 0.00000 |
-| Suite1 | gov26_tw | lz4 | 1.08435 | 59.02150 | 4009.774 | 3334.826 | 0.48865 |
-| Suite1 | gov26_tw | Best-Fixed-Univariate | 0.59570 | 107.43607 | 2271.238 | 2361.057 | 0.00000 |
-| Suite1 | gov26_tw | M2S-CR | 0.83966 | 76.22127 | 739.669 | 2175.726 | 0.24396 |
-| Suite1 | gov26_tw | alp-native-bulk | 0.88257 | 72.51563 | 1119.806 | 14274.691 | 0.28687 |
-| Suite1 | gov26_tw | zstd-native-bulk | 0.43768 | 146.22452 | 2743.075 | 2899.109 | -0.15802 |
-| Suite1 | nyc29_tw | gorilla | 31.30084 | 2.04467 | 626.795 | 737.079 | 2.41064 |
-| Suite1 | nyc29_tw | chimp | 30.60980 | 2.09083 | 678.051 | 750.218 | 1.71960 |
-| Suite1 | nyc29_tw | chimp128 | 29.81311 | 2.14671 | 399.179 | 507.602 | 0.92291 |
-| Suite1 | nyc29_tw | patas | 40.14606 | 1.59418 | 718.921 | 931.388 | 11.25586 |
-| Suite1 | nyc29_tw | elf | 33.46643 | 1.91236 | 192.989 | 289.906 | 4.57623 |
-| Suite1 | nyc29_tw | alp | 41.01892 | 1.56026 | 286.679 | 1923.957 | 12.12872 |
-| Suite1 | nyc29_tw | fpzip | 28.89020 | 2.21528 | 164.705 | 125.092 | 0.00000 |
-| Suite1 | nyc29_tw | zstd | 31.58899 | 2.02602 | 313.502 | 711.529 | 2.69879 |
-| Suite1 | nyc29_tw | lz4 | 38.21210 | 1.67486 | 685.253 | 1942.602 | 9.32190 |
-| Suite1 | nyc29_tw | Best-Fixed-Univariate | 28.89020 | 2.21528 | 164.705 | 125.092 | 0.00000 |
-| Suite1 | nyc29_tw | M2S-CR | 30.27582 | 2.11390 | 318.531 | 571.747 | 1.38562 |
-| Suite1 | nyc29_tw | alp-native-bulk | 40.55957 | 1.57793 | 967.028 | 7133.849 | 11.66937 |
-| Suite1 | nyc29_tw | zstd-native-bulk | 25.80872 | 2.47978 | 334.831 | 827.295 | -3.08148 |
-| Suite2 | air_sensor_f | gorilla | 54.68750 | 1.17029 | 563.683 | 601.115 | 5.19531 |
-| Suite2 | air_sensor_f | chimp | 51.84375 | 1.23448 | 327.680 | 405.424 | 2.35156 |
-| Suite2 | air_sensor_f | chimp128 | 51.88281 | 1.23355 | 482.877 | 588.463 | 2.39062 |
-| Suite2 | air_sensor_f | patas | 65.46094 | 0.97768 | 834.216 | 866.878 | 15.96875 |
-| Suite2 | air_sensor_f | elf | 56.85156 | 1.12574 | 165.255 | 262.690 | 7.35938 |
-| Suite2 | air_sensor_f | alp | 53.29688 | 1.20082 | 334.477 | 1882.786 | 3.80469 |
-| Suite2 | air_sensor_f | fpzip | 49.49219 | 1.29313 | 146.558 | 97.869 | 0.00000 |
-| Suite2 | air_sensor_f | zstd | 59.97656 | 1.06708 | 555.804 | 754.120 | 10.48438 |
-| Suite2 | air_sensor_f | lz4 | 64.17969 | 0.99720 | 2264.860 | 2181.625 | 14.68750 |
-| Suite2 | air_sensor_f | Best-Fixed-Univariate | 49.49219 | 1.29313 | 146.558 | 97.869 | 0.00000 |
-| Suite2 | air_sensor_f | M2S-CR | 57.07031 | 1.12142 | 75.659 | 128.967 | 7.57812 |
-| Suite2 | arade4 | gorilla | 58.10156 | 1.10152 | 446.455 | 469.833 | 33.30469 |
-| Suite2 | arade4 | chimp | 55.89062 | 1.14509 | 622.398 | 637.857 | 31.09375 |
-| Suite2 | arade4 | chimp128 | 48.53906 | 1.31853 | 321.016 | 433.073 | 23.74219 |
-| Suite2 | arade4 | patas | 58.68750 | 1.09052 | 762.827 | 913.980 | 33.89062 |
-| Suite2 | arade4 | elf | 30.89844 | 2.07130 | 182.292 | 267.345 | 6.10156 |
-| Suite2 | arade4 | alp | 24.79688 | 2.58097 | 358.199 | 1986.421 | 0.00000 |
-| Suite2 | arade4 | fpzip | 53.03906 | 1.20666 | 134.872 | 91.128 | 28.24219 |
-| Suite2 | arade4 | zstd | 45.01562 | 1.42173 | 212.509 | 572.467 | 20.21875 |
-| Suite2 | arade4 | lz4 | 51.85156 | 1.23429 | 602.220 | 1476.302 | 27.05469 |
-| Suite2 | arade4 | Best-Fixed-Univariate | 24.79688 | 2.58097 | 358.199 | 1986.421 | 0.00000 |
-| Suite2 | arade4 | M2S-CR | 25.01562 | 2.55840 | 148.959 | 740.486 | 0.21875 |
-| Suite2 | basel_temp_f | gorilla | 65.34375 | 0.97944 | 580.006 | 567.982 | 33.50000 |
-| Suite2 | basel_temp_f | chimp | 55.28906 | 1.15755 | 664.827 | 654.209 | 23.44531 |
-| Suite2 | basel_temp_f | chimp128 | 36.88281 | 1.73523 | 428.474 | 543.777 | 5.03906 |
-| Suite2 | basel_temp_f | patas | 44.53906 | 1.43694 | 809.886 | 1100.631 | 12.69531 |
-| Suite2 | basel_temp_f | elf | 35.12500 | 1.82206 | 125.949 | 187.808 | 3.28125 |
-| Suite2 | basel_temp_f | alp | 31.84375 | 2.00981 | 285.108 | 1267.523 | 0.00000 |
-| Suite2 | basel_temp_f | fpzip | 53.27344 | 1.20135 | 136.604 | 88.116 | 21.42969 |
-| Suite2 | basel_temp_f | zstd | 32.48438 | 1.97018 | 263.637 | 683.122 | 0.64062 |
-| Suite2 | basel_temp_f | lz4 | 39.59375 | 1.61642 | 686.385 | 1644.980 | 7.75000 |
-| Suite2 | basel_temp_f | Best-Fixed-Univariate | 31.84375 | 2.00981 | 285.108 | 1267.523 | 0.00000 |
-| Suite2 | basel_temp_f | M2S-CR | 32.06250 | 1.99610 | 186.602 | 830.074 | 0.21875 |
-| Suite2 | basel_wind_f | gorilla | 59.60938 | 1.07366 | 578.654 | 592.550 | 29.73438 |
-| Suite2 | basel_wind_f | chimp | 53.30469 | 1.20064 | 554.338 | 577.960 | 23.42969 |
-| Suite2 | basel_wind_f | chimp128 | 38.15625 | 1.67731 | 342.203 | 538.451 | 8.28125 |
-| Suite2 | basel_wind_f | patas | 48.91406 | 1.30842 | 658.627 | 839.947 | 19.03906 |
-| Suite2 | basel_wind_f | elf | 32.89844 | 1.94538 | 162.986 | 256.521 | 3.02344 |
-| Suite2 | basel_wind_f | alp | 29.87500 | 2.14226 | 356.019 | 1992.702 | 0.00000 |
-| Suite2 | basel_wind_f | fpzip | 50.53125 | 1.26654 | 138.671 | 88.735 | 20.65625 |
-| Suite2 | basel_wind_f | zstd | 31.15625 | 2.05416 | 292.279 | 672.302 | 1.28125 |
-| Suite2 | basel_wind_f | lz4 | 38.20312 | 1.67526 | 738.617 | 1601.251 | 8.32812 |
-| Suite2 | basel_wind_f | Best-Fixed-Univariate | 29.87500 | 2.14226 | 356.019 | 1992.702 | 0.00000 |
-| Suite2 | basel_wind_f | M2S-CR | 30.09375 | 2.12669 | 185.789 | 818.954 | 0.21875 |
-| Suite2 | bird_migration_f | gorilla | 49.30469 | 1.29805 | 589.183 | 641.102 | 31.97656 |
-| Suite2 | bird_migration_f | chimp | 40.86719 | 1.56605 | 637.163 | 697.370 | 23.53906 |
-| Suite2 | bird_migration_f | chimp128 | 20.42969 | 3.13270 | 657.358 | 783.174 | 3.10156 |
-| Suite2 | bird_migration_f | patas | 29.60156 | 2.16205 | 679.214 | 1152.991 | 12.27344 |
-| Suite2 | bird_migration_f | elf | 21.35938 | 2.99634 | 145.729 | 261.400 | 4.03125 |
-| Suite2 | bird_migration_f | alp | 17.32812 | 3.69342 | 330.469 | 1700.997 | 0.00000 |
-| Suite2 | bird_migration_f | fpzip | 39.14062 | 1.63513 | 167.368 | 120.494 | 21.81250 |
-| Suite2 | bird_migration_f | zstd | 20.17188 | 3.17273 | 312.935 | 624.152 | 2.84375 |
-| Suite2 | bird_migration_f | lz4 | 29.88281 | 2.14170 | 921.485 | 1626.365 | 12.55469 |
-| Suite2 | bird_migration_f | Best-Fixed-Univariate | 17.32812 | 3.69342 | 330.469 | 1700.997 | 0.00000 |
-| Suite2 | bird_migration_f | M2S-CR | 17.54688 | 3.64737 | 196.512 | 800.234 | 0.21875 |
-| Suite2 | bitcoin_f | gorilla | 56.61719 | 1.13040 | 639.251 | 663.212 | 30.66406 |
-| Suite2 | bitcoin_f | chimp | 47.25781 | 1.35427 | 693.473 | 742.365 | 21.30469 |
-| Suite2 | bitcoin_f | chimp128 | 44.27344 | 1.44556 | 477.195 | 660.805 | 18.32031 |
-| Suite2 | bitcoin_f | patas | 56.40625 | 1.13463 | 778.189 | 984.379 | 30.45312 |
-| Suite2 | bitcoin_f | elf | 33.07031 | 1.93527 | 160.081 | 242.245 | 7.11719 |
-| Suite2 | bitcoin_f | alp | 25.95312 | 2.46598 | 301.188 | 1383.784 | 0.00000 |
-| Suite2 | bitcoin_f | fpzip | 44.76562 | 1.42967 | 148.274 | 104.728 | 18.81250 |
-| Suite2 | bitcoin_f | zstd | 46.71094 | 1.37013 | 219.742 | 622.256 | 20.75781 |
-| Suite2 | bitcoin_f | lz4 | 54.47656 | 1.17482 | 676.801 | 1648.622 | 28.52344 |
-| Suite2 | bitcoin_f | Best-Fixed-Univariate | 25.95312 | 2.46598 | 301.188 | 1383.784 | 0.00000 |
-| Suite2 | bitcoin_f | M2S-CR | 26.17188 | 2.44537 | 172.383 | 753.703 | 0.21875 |
-| Suite2 | bitcoin_transactions_f | gorilla | 59.52344 | 1.07521 | 615.894 | 656.989 | 28.49219 |
-| Suite2 | bitcoin_transactions_f | chimp | 54.46875 | 1.17499 | 595.565 | 637.559 | 23.43750 |
-| Suite2 | bitcoin_transactions_f | chimp128 | 51.07031 | 1.25317 | 535.600 | 643.418 | 20.03906 |
-| Suite2 | bitcoin_transactions_f | patas | 61.86719 | 1.03447 | 725.791 | 927.326 | 30.83594 |
-| Suite2 | bitcoin_transactions_f | elf | 34.39062 | 1.86097 | 149.732 | 235.389 | 3.35938 |
-| Suite2 | bitcoin_transactions_f | alp | 31.03125 | 2.06244 | 335.092 | 1574.476 | 0.00000 |
-| Suite2 | bitcoin_transactions_f | fpzip | 53.53125 | 1.19556 | 140.957 | 92.385 | 22.50000 |
-| Suite2 | bitcoin_transactions_f | zstd | 44.58594 | 1.43543 | 244.049 | 666.558 | 13.55469 |
-| Suite2 | bitcoin_transactions_f | lz4 | 50.89062 | 1.25760 | 753.426 | 1904.231 | 19.85938 |
-| Suite2 | bitcoin_transactions_f | Best-Fixed-Univariate | 31.03125 | 2.06244 | 335.092 | 1574.476 | 0.00000 |
-| Suite2 | bitcoin_transactions_f | M2S-CR | 31.25000 | 2.04800 | 208.830 | 878.310 | 0.21875 |
-| Suite2 | city_temperature_f | gorilla | 62.66406 | 1.02132 | 580.622 | 581.323 | 51.49219 |
-| Suite2 | city_temperature_f | chimp | 46.93750 | 1.36352 | 524.187 | 583.600 | 35.76562 |
-| Suite2 | city_temperature_f | chimp128 | 22.94531 | 2.78924 | 554.038 | 722.590 | 11.77344 |
-| Suite2 | city_temperature_f | patas | 24.00781 | 2.66580 | 944.758 | 1483.789 | 12.83594 |
-| Suite2 | city_temperature_f | elf | 14.39844 | 4.44493 | 226.549 | 316.599 | 3.22656 |
-| Suite2 | city_temperature_f | alp | 11.17188 | 5.72867 | 354.310 | 1809.587 | 0.00000 |
-| Suite2 | city_temperature_f | fpzip | 50.52344 | 1.26674 | 110.617 | 82.447 | 39.35156 |
-| Suite2 | city_temperature_f | zstd | 17.78906 | 3.59772 | 288.756 | 580.499 | 6.61719 |
-| Suite2 | city_temperature_f | lz4 | 30.15625 | 2.12228 | 690.085 | 1537.249 | 18.98438 |
-| Suite2 | city_temperature_f | Best-Fixed-Univariate | 11.17188 | 5.72867 | 354.310 | 1809.587 | 0.00000 |
-| Suite2 | city_temperature_f | M2S-CR | 11.39062 | 5.61866 | 183.578 | 802.822 | 0.21875 |
-| Suite2 | cms1 | gorilla | 56.05469 | 1.14174 | 581.117 | 590.074 | 15.15625 |
-| Suite2 | cms1 | chimp | 54.10156 | 1.18296 | 395.500 | 392.713 | 13.20312 |
-| Suite2 | cms1 | chimp128 | 46.67969 | 1.37105 | 445.363 | 590.414 | 5.78125 |
-| Suite2 | cms1 | patas | 56.10156 | 1.14079 | 759.926 | 936.229 | 15.20312 |
-| Suite2 | cms1 | elf | 40.89844 | 1.56485 | 118.825 | 206.900 | 0.00000 |
-| Suite2 | cms1 | alp | 41.95312 | 1.52551 | 329.658 | 1707.378 | 1.05469 |
-| Suite2 | cms1 | fpzip | 52.24219 | 1.22506 | 121.350 | 85.168 | 11.34375 |
-| Suite2 | cms1 | zstd | 48.27344 | 1.32578 | 260.535 | 671.751 | 7.37500 |
-| Suite2 | cms1 | lz4 | 54.17969 | 1.18125 | 720.873 | 1589.754 | 13.28125 |
-| Suite2 | cms1 | Best-Fixed-Univariate | 40.89844 | 1.56485 | 118.825 | 206.900 | 0.00000 |
-| Suite2 | cms1 | M2S-CR | 42.17188 | 1.51760 | 127.750 | 589.819 | 1.27344 |
-| Suite2 | cms25 | gorilla | 64.96094 | 0.98521 | 547.703 | 541.691 | 22.32031 |
-| Suite2 | cms25 | chimp | 58.84375 | 1.08763 | 486.952 | 636.865 | 16.20312 |
-| Suite2 | cms25 | chimp128 | 58.50781 | 1.09387 | 408.823 | 516.292 | 15.86719 |
-| Suite2 | cms25 | patas | 71.82031 | 0.89111 | 711.667 | 824.228 | 29.17969 |
-| Suite2 | cms25 | elf | 47.45312 | 1.34870 | 156.791 | 208.543 | 4.81250 |
-| Suite2 | cms25 | alp | 42.64062 | 1.50092 | 364.348 | 1909.112 | 0.00000 |
-| Suite2 | cms25 | fpzip | 55.49219 | 1.15332 | 132.193 | 89.915 | 12.85156 |
-| Suite2 | cms25 | zstd | 60.54688 | 1.05703 | 450.630 | 813.829 | 17.90625 |
-| Suite2 | cms25 | lz4 | 64.14844 | 0.99769 | 1947.694 | 2260.486 | 21.50781 |
-| Suite2 | cms25 | Best-Fixed-Univariate | 42.64062 | 1.50092 | 364.348 | 1909.112 | 0.00000 |
-| Suite2 | cms25 | M2S-CR | 42.85938 | 1.49326 | 186.068 | 695.180 | 0.21875 |
-| Suite2 | cms9 | gorilla | 15.16406 | 4.22050 | 628.800 | 871.860 | 4.83594 |
-| Suite2 | cms9 | chimp | 16.83594 | 3.80139 | 532.917 | 735.500 | 6.50781 |
-| Suite2 | cms9 | chimp128 | 23.81250 | 2.68766 | 608.211 | 773.560 | 13.48438 |
-| Suite2 | cms9 | patas | 24.72656 | 2.58831 | 916.536 | 1212.552 | 14.39844 |
-| Suite2 | cms9 | elf | 13.71094 | 4.66781 | 182.421 | 380.952 | 3.38281 |
-| Suite2 | cms9 | alp | 10.32812 | 6.19667 | 365.747 | 2037.811 | 0.00000 |
-| Suite2 | cms9 | fpzip | 51.98438 | 1.23114 | 130.230 | 92.964 | 41.65625 |
-| Suite2 | cms9 | zstd | 12.07031 | 5.30227 | 319.078 | 608.799 | 1.74219 |
-| Suite2 | cms9 | lz4 | 25.07031 | 2.55282 | 840.378 | 1447.862 | 14.74219 |
-| Suite2 | cms9 | Best-Fixed-Univariate | 10.32812 | 6.19667 | 365.747 | 2037.811 | 0.00000 |
-| Suite2 | cms9 | M2S-CR | 10.54688 | 6.06815 | 173.343 | 655.622 | 0.21875 |
-| Suite2 | food_prices | gorilla | 30.07812 | 2.12779 | 782.277 | 781.009 | 19.10156 |
-| Suite2 | food_prices | chimp | 16.70312 | 3.83162 | 645.700 | 967.178 | 5.72656 |
-| Suite2 | food_prices | chimp128 | 17.82031 | 3.59141 | 712.286 | 866.878 | 6.84375 |
-| Suite2 | food_prices | patas | 22.28125 | 2.87237 | 827.642 | 1278.203 | 11.30469 |
-| Suite2 | food_prices | elf | 10.97656 | 5.83060 | 277.733 | 449.197 | 0.00000 |
-| Suite2 | food_prices | alp | 23.76562 | 2.69297 | 349.772 | 1798.068 | 12.78906 |
-| Suite2 | food_prices | fpzip | 27.85156 | 2.29790 | 227.916 | 156.148 | 16.87500 |
-| Suite2 | food_prices | zstd | 12.53906 | 5.10405 | 387.695 | 726.434 | 1.56250 |
-| Suite2 | food_prices | lz4 | 19.03906 | 3.36151 | 858.520 | 1345.598 | 8.06250 |
-| Suite2 | food_prices | Best-Fixed-Univariate | 10.97656 | 5.83060 | 277.733 | 449.197 | 0.00000 |
-| Suite2 | food_prices | M2S-CR | 23.98438 | 2.66840 | 191.697 | 691.833 | 13.00781 |
-| Suite2 | gov10 | gorilla | 59.50781 | 1.07549 | 580.746 | 558.152 | 32.37500 |
-| Suite2 | gov10 | chimp | 39.32031 | 1.62766 | 569.680 | 676.745 | 12.18750 |
-| Suite2 | gov10 | chimp128 | 34.18750 | 1.87203 | 504.558 | 675.685 | 7.05469 |
-| Suite2 | gov10 | patas | 35.82812 | 1.78631 | 805.348 | 1028.887 | 8.69531 |
-| Suite2 | gov10 | elf | 27.13281 | 2.35877 | 146.626 | 225.203 | 0.00000 |
-| Suite2 | gov10 | alp | 32.79688 | 1.95141 | 313.341 | 1619.292 | 5.66406 |
-| Suite2 | gov10 | fpzip | 53.14844 | 1.20417 | 134.868 | 82.998 | 26.01562 |
-| Suite2 | gov10 | zstd | 27.37500 | 2.33790 | 236.578 | 584.350 | 0.24219 |
-| Suite2 | gov10 | lz4 | 36.75781 | 1.74113 | 701.610 | 1311.559 | 9.62500 |
-| Suite2 | gov10 | Best-Fixed-Univariate | 27.13281 | 2.35877 | 146.626 | 225.203 | 0.00000 |
-| Suite2 | gov10 | M2S-CR | 33.01562 | 1.93848 | 197.283 | 825.307 | 5.88281 |
-| Suite2 | gov26 | gorilla | 2.14062 | 29.89781 | 1425.936 | 1439.466 | 1.99219 |
-| Suite2 | gov26 | chimp | 2.14062 | 29.89781 | 1736.329 | 1397.952 | 1.99219 |
-| Suite2 | gov26 | chimp128 | 9.14062 | 7.00171 | 1008.494 | 1108.075 | 8.99219 |
-| Suite2 | gov26 | patas | 16.14062 | 3.96515 | 992.729 | 1709.159 | 15.99219 |
-| Suite2 | gov26 | elf | 4.07031 | 15.72361 | 826.140 | 880.103 | 3.92188 |
-| Suite2 | gov26 | alp | 0.17188 | 372.36364 | 350.700 | 2264.234 | 0.02344 |
-| Suite2 | gov26 | fpzip | 0.57812 | 110.70270 | 714.149 | 551.056 | 0.42969 |
-| Suite2 | gov26 | zstd | 0.14844 | 431.15789 | 1283.811 | 1634.804 | 0.00000 |
-| Suite2 | gov26 | lz4 | 0.51562 | 124.12121 | 2947.823 | 2574.481 | 0.36719 |
-| Suite2 | gov26 | Best-Fixed-Univariate | 0.14844 | 431.15789 | 1283.811 | 1634.804 | 0.00000 |
-| Suite2 | gov26 | M2S-CR | 0.35156 | 182.04444 | 322.253 | 806.061 | 0.20312 |
-| Suite2 | gov30 | gorilla | 2.64844 | 24.16519 | 1344.273 | 1544.495 | 2.23438 |
-| Suite2 | gov30 | chimp | 2.51562 | 25.44099 | 1548.290 | 1436.437 | 2.10156 |
-| Suite2 | gov30 | chimp128 | 9.38281 | 6.82098 | 864.774 | 838.571 | 8.96875 |
-| Suite2 | gov30 | patas | 16.35938 | 3.91213 | 1019.793 | 1630.898 | 15.94531 |
-| Suite2 | gov30 | elf | 4.28906 | 14.92168 | 802.272 | 813.748 | 3.87500 |
-| Suite2 | gov30 | alp | 0.48438 | 132.12903 | 355.617 | 2285.714 | 0.07031 |
-| Suite2 | gov30 | fpzip | 1.14062 | 56.10959 | 681.644 | 501.899 | 0.72656 |
-| Suite2 | gov30 | zstd | 0.41406 | 154.56604 | 1280.600 | 1681.790 | 0.00000 |
-| Suite2 | gov30 | lz4 | 0.79688 | 80.31373 | 2874.386 | 2373.117 | 0.38281 |
-| Suite2 | gov30 | Best-Fixed-Univariate | 0.41406 | 154.56604 | 1280.600 | 1681.790 | 0.00000 |
-| Suite2 | gov30 | M2S-CR | 0.99219 | 64.50394 | 394.662 | 963.311 | 0.57812 |
-| Suite2 | gov31 | gorilla | 2.28125 | 28.05479 | 1462.074 | 1507.823 | 2.03906 |
-| Suite2 | gov31 | chimp | 2.28906 | 27.95904 | 1596.881 | 1376.113 | 2.04688 |
-| Suite2 | gov31 | chimp128 | 9.21875 | 6.94237 | 911.742 | 981.078 | 8.97656 |
-| Suite2 | gov31 | patas | 16.20312 | 3.94986 | 890.048 | 1438.202 | 15.96094 |
-| Suite2 | gov31 | elf | 4.14844 | 15.42750 | 816.261 | 976.633 | 3.90625 |
-| Suite2 | gov31 | alp | 0.25000 | 256.00000 | 350.220 | 2233.370 | 0.00781 |
-| Suite2 | gov31 | fpzip | 0.71875 | 89.04348 | 670.431 | 509.389 | 0.47656 |
-| Suite2 | gov31 | zstd | 0.24219 | 264.25806 | 981.901 | 1459.989 | 0.00000 |
-| Suite2 | gov31 | lz4 | 0.63281 | 101.13580 | 2970.268 | 2553.616 | 0.39062 |
-| Suite2 | gov31 | Best-Fixed-Univariate | 0.24219 | 264.25806 | 981.901 | 1459.989 | 0.00000 |
-| Suite2 | gov31 | M2S-CR | 0.52344 | 122.26866 | 400.744 | 1004.783 | 0.28125 |
-| Suite2 | gov40 | gorilla | 2.25781 | 28.34602 | 1449.142 | 1359.217 | 1.96094 |
-| Suite2 | gov40 | chimp | 2.27344 | 28.15120 | 1478.167 | 1398.191 | 1.97656 |
-| Suite2 | gov40 | chimp128 | 9.25781 | 6.91308 | 959.813 | 1070.430 | 8.96094 |
-| Suite2 | gov40 | patas | 16.22656 | 3.94415 | 1018.146 | 1724.632 | 15.92969 |
-| Suite2 | gov40 | elf | 4.17188 | 15.34082 | 835.066 | 1025.667 | 3.87500 |
-| Suite2 | gov40 | alp | 0.40625 | 157.53846 | 352.936 | 2493.000 | 0.10938 |
-| Suite2 | gov40 | fpzip | 0.85156 | 75.15596 | 704.809 | 529.267 | 0.55469 |
-| Suite2 | gov40 | zstd | 0.29688 | 215.57895 | 1257.985 | 1632.848 | 0.00000 |
-| Suite2 | gov40 | lz4 | 0.67969 | 94.16092 | 3150.769 | 2410.830 | 0.38281 |
-| Suite2 | gov40 | Best-Fixed-Univariate | 0.29688 | 215.57895 | 1257.985 | 1632.848 | 0.00000 |
-| Suite2 | gov40 | M2S-CR | 0.67969 | 94.16092 | 403.567 | 996.472 | 0.38281 |
-| Suite2 | medicare1 | gorilla | 42.91406 | 1.49135 | 605.425 | 743.848 | 17.52344 |
-| Suite2 | medicare1 | chimp | 40.84375 | 1.56695 | 743.578 | 800.000 | 15.45312 |
-| Suite2 | medicare1 | chimp128 | 26.19531 | 2.44319 | 586.399 | 785.879 | 0.80469 |
-| Suite2 | medicare1 | patas | 33.84375 | 1.89104 | 765.464 | 1094.894 | 8.45312 |
-| Suite2 | medicare1 | elf | 25.39062 | 2.52062 | 147.508 | 229.861 | 0.00000 |
-| Suite2 | medicare1 | alp | 41.06250 | 1.55860 | 311.116 | 1653.947 | 15.67188 |
-| Suite2 | medicare1 | fpzip | 39.51562 | 1.61961 | 168.038 | 117.764 | 14.12500 |
-| Suite2 | medicare1 | zstd | 26.60156 | 2.40587 | 311.140 | 700.410 | 1.21094 |
-| Suite2 | medicare1 | lz4 | 33.63281 | 1.90290 | 888.311 | 1703.118 | 8.24219 |
-| Suite2 | medicare1 | Best-Fixed-Univariate | 25.39062 | 2.52062 | 147.508 | 229.861 | 0.00000 |
-| Suite2 | medicare1 | M2S-CR | 41.28125 | 1.55034 | 141.693 | 512.513 | 15.89062 |
-| Suite2 | medicare9 | gorilla | 15.60938 | 4.10010 | 615.154 | 832.182 | 5.20312 |
-| Suite2 | medicare9 | chimp | 17.55469 | 3.64575 | 540.619 | 733.459 | 7.14844 |
-| Suite2 | medicare9 | chimp128 | 24.53906 | 2.60809 | 544.210 | 676.131 | 14.13281 |
-| Suite2 | medicare9 | patas | 24.84375 | 2.57610 | 837.200 | 1171.792 | 14.43750 |
-| Suite2 | medicare9 | elf | 14.47656 | 4.42094 | 159.145 | 241.795 | 4.07031 |
-| Suite2 | medicare9 | alp | 10.40625 | 6.15015 | 352.056 | 1764.757 | 0.00000 |
-| Suite2 | medicare9 | fpzip | 53.64844 | 1.19295 | 131.527 | 90.282 | 43.24219 |
-| Suite2 | medicare9 | zstd | 13.10938 | 4.88200 | 327.601 | 642.762 | 2.70312 |
-| Suite2 | medicare9 | lz4 | 25.30469 | 2.52918 | 871.026 | 1550.341 | 14.89844 |
-| Suite2 | medicare9 | Best-Fixed-Univariate | 10.40625 | 6.15015 | 352.056 | 1764.757 | 0.00000 |
-| Suite2 | medicare9 | M2S-CR | 10.62500 | 6.02353 | 188.434 | 803.531 | 0.21875 |
-| Suite2 | neon_air_pressure | gorilla | 46.03906 | 1.39012 | 549.688 | 674.072 | 31.17188 |
-| Suite2 | neon_air_pressure | chimp | 40.34375 | 1.58637 | 461.080 | 580.458 | 25.47656 |
-| Suite2 | neon_air_pressure | chimp128 | 32.43750 | 1.97303 | 597.913 | 717.715 | 17.57031 |
-| Suite2 | neon_air_pressure | patas | 43.60938 | 1.46757 | 720.302 | 1048.912 | 28.74219 |
-| Suite2 | neon_air_pressure | elf | 14.86719 | 4.30478 | 285.605 | 406.390 | 0.00000 |
-| Suite2 | neon_air_pressure | alp | 16.40625 | 3.90095 | 348.908 | 1845.045 | 1.53906 |
-| Suite2 | neon_air_pressure | fpzip | 37.22656 | 1.71920 | 116.331 | 100.221 | 22.35938 |
-| Suite2 | neon_air_pressure | zstd | 36.78906 | 1.73965 | 251.698 | 641.504 | 21.92188 |
-| Suite2 | neon_air_pressure | lz4 | 44.36719 | 1.44251 | 676.410 | 1346.040 | 29.50000 |
-| Suite2 | neon_air_pressure | Best-Fixed-Univariate | 14.86719 | 4.30478 | 285.605 | 406.390 | 0.00000 |
-| Suite2 | neon_air_pressure | M2S-CR | 32.65625 | 1.95981 | 229.590 | 441.784 | 17.78906 |
-| Suite2 | neon_bio_temp_c | gorilla | 51.18750 | 1.25031 | 564.810 | 605.514 | 41.01562 |
-| Suite2 | neon_bio_temp_c | chimp | 47.35156 | 1.35159 | 598.612 | 683.863 | 37.17969 |
-| Suite2 | neon_bio_temp_c | chimp128 | 16.51562 | 3.87512 | 684.378 | 800.547 | 6.34375 |
-| Suite2 | neon_bio_temp_c | patas | 21.57031 | 2.96704 | 754.258 | 1192.604 | 11.39844 |
-| Suite2 | neon_bio_temp_c | elf | 11.96094 | 5.35075 | 227.885 | 337.620 | 1.78906 |
-| Suite2 | neon_bio_temp_c | alp | 10.17188 | 6.29186 | 371.351 | 1945.843 | 0.00000 |
-| Suite2 | neon_bio_temp_c | fpzip | 44.53906 | 1.43694 | 132.621 | 103.551 | 34.36719 |
-| Suite2 | neon_bio_temp_c | zstd | 16.32812 | 3.91962 | 322.876 | 682.439 | 6.15625 |
-| Suite2 | neon_bio_temp_c | lz4 | 27.92188 | 2.29211 | 796.345 | 1638.072 | 17.75000 |
-| Suite2 | neon_bio_temp_c | Best-Fixed-Univariate | 10.17188 | 6.29186 | 371.351 | 1945.843 | 0.00000 |
-| Suite2 | neon_bio_temp_c | M2S-CR | 10.39062 | 6.15940 | 160.953 | 742.904 | 0.21875 |
-| Suite2 | neon_dew_point_temp | gorilla | 50.78125 | 1.26031 | 625.010 | 662.515 | 37.14062 |
-| Suite2 | neon_dew_point_temp | chimp | 48.13281 | 1.32965 | 695.889 | 704.749 | 34.49219 |
-| Suite2 | neon_dew_point_temp | chimp128 | 30.24219 | 2.11625 | 548.915 | 699.573 | 16.60156 |
-| Suite2 | neon_dew_point_temp | patas | 37.89844 | 1.68872 | 757.817 | 869.547 | 24.25781 |
-| Suite2 | neon_dew_point_temp | elf | 14.39844 | 4.44493 | 221.035 | 303.959 | 0.75781 |
-| Suite2 | neon_dew_point_temp | alp | 13.64062 | 4.69187 | 365.845 | 1858.861 | 0.00000 |
-| Suite2 | neon_dew_point_temp | fpzip | 45.30469 | 1.41266 | 155.052 | 106.426 | 31.66406 |
-| Suite2 | neon_dew_point_temp | zstd | 27.61719 | 2.31740 | 239.827 | 143.284 | 13.97656 |
-| Suite2 | neon_dew_point_temp | lz4 | 36.29688 | 1.76324 | 646.210 | 1579.028 | 22.65625 |
-| Suite2 | neon_dew_point_temp | Best-Fixed-Univariate | 13.64062 | 4.69187 | 365.845 | 1858.861 | 0.00000 |
-| Suite2 | neon_dew_point_temp | M2S-CR | 13.85938 | 4.61781 | 202.527 | 680.512 | 0.21875 |
-| Suite2 | neon_pm10_dust | gorilla | 33.45312 | 1.91312 | 715.521 | 769.852 | 26.58594 |
-| Suite2 | neon_pm10_dust | chimp | 32.50781 | 1.96876 | 852.091 | 902.998 | 25.64062 |
-| Suite2 | neon_pm10_dust | chimp128 | 12.51562 | 5.11361 | 851.471 | 971.537 | 5.64844 |
-| Suite2 | neon_pm10_dust | patas | 19.17188 | 3.33822 | 844.536 | 1443.016 | 12.30469 |
-| Suite2 | neon_pm10_dust | elf | 6.86719 | 9.31968 | 238.799 | 399.844 | 0.00000 |
-| Suite2 | neon_pm10_dust | alp | 8.17188 | 7.83174 | 365.453 | 1960.747 | 1.30469 |
-| Suite2 | neon_pm10_dust | fpzip | 30.95312 | 2.06764 | 194.997 | 140.080 | 24.08594 |
-| Suite2 | neon_pm10_dust | zstd | 8.89844 | 7.19227 | 395.864 | 843.232 | 2.03125 |
-| Suite2 | neon_pm10_dust | lz4 | 18.57812 | 3.44491 | 945.849 | 1318.526 | 11.71094 |
-| Suite2 | neon_pm10_dust | Best-Fixed-Univariate | 6.86719 | 9.31968 | 238.799 | 399.844 | 0.00000 |
-| Suite2 | neon_pm10_dust | M2S-CR | 8.39062 | 7.62756 | 207.718 | 846.981 | 1.52344 |
-| Suite2 | neon_wind_dir | gorilla | 56.79688 | 1.12682 | 522.849 | 626.395 | 40.62500 |
-| Suite2 | neon_wind_dir | chimp | 55.19531 | 1.15952 | 593.065 | 579.308 | 39.02344 |
-| Suite2 | neon_wind_dir | chimp128 | 29.35938 | 2.17988 | 445.532 | 600.147 | 13.18750 |
-| Suite2 | neon_wind_dir | patas | 29.93750 | 2.13779 | 467.180 | 389.187 | 13.76562 |
-| Suite2 | neon_wind_dir | elf | 23.53125 | 2.71979 | 182.081 | 264.386 | 7.35938 |
-| Suite2 | neon_wind_dir | alp | 16.17188 | 3.95749 | 252.193 | 1089.217 | 0.00000 |
-| Suite2 | neon_wind_dir | fpzip | 54.10156 | 1.18296 | 132.952 | 90.818 | 37.92969 |
-| Suite2 | neon_wind_dir | zstd | 27.38281 | 2.33723 | 280.779 | 700.710 | 11.21094 |
-| Suite2 | neon_wind_dir | lz4 | 37.77344 | 1.69431 | 667.808 | 1509.490 | 21.60156 |
-| Suite2 | neon_wind_dir | Best-Fixed-Univariate | 16.17188 | 3.95749 | 252.193 | 1089.217 | 0.00000 |
-| Suite2 | neon_wind_dir | M2S-CR | 16.39062 | 3.90467 | 175.941 | 661.178 | 0.21875 |
-| Suite2 | nyc29 | gorilla | 22.61719 | 2.82971 | 789.895 | 886.005 | 6.45312 |
-| Suite2 | nyc29 | chimp | 20.57812 | 3.11010 | 690.783 | 861.772 | 4.41406 |
-| Suite2 | nyc29 | chimp128 | 17.90625 | 3.57417 | 786.784 | 875.307 | 1.74219 |
-| Suite2 | nyc29 | patas | 26.50781 | 2.41438 | 818.463 | 1268.111 | 10.34375 |
-| Suite2 | nyc29 | elf | 22.98438 | 2.78450 | 273.121 | 459.219 | 6.82031 |
-| Suite2 | nyc29 | alp | 42.56250 | 1.50367 | 371.789 | 2021.219 | 26.39844 |
-| Suite2 | nyc29 | fpzip | 19.53906 | 3.27549 | 262.690 | 197.184 | 3.37500 |
-| Suite2 | nyc29 | zstd | 16.16406 | 3.95940 | 392.807 | 788.754 | 0.00000 |
-| Suite2 | nyc29 | lz4 | 21.54688 | 2.97027 | 1170.788 | 1809.187 | 5.38281 |
-| Suite2 | nyc29 | Best-Fixed-Univariate | 16.16406 | 3.95940 | 392.807 | 788.754 | 0.00000 |
-| Suite2 | nyc29 | M2S-CR | 23.20312 | 2.75825 | 130.015 | 272.630 | 7.03906 |
-| Suite2 | poi_lat | gorilla | 66.09375 | 0.96832 | 494.268 | 508.346 | 9.85938 |
-| Suite2 | poi_lat | chimp | 57.95312 | 1.10434 | 551.390 | 587.577 | 1.71875 |
-| Suite2 | poi_lat | chimp128 | 57.57031 | 1.11168 | 447.210 | 537.357 | 1.33594 |
-| Suite2 | poi_lat | patas | 71.48438 | 0.89530 | 794.568 | 932.074 | 15.25000 |
-| Suite2 | poi_lat | elf | 62.44531 | 1.02490 | 153.113 | 239.287 | 6.21094 |
-| Suite2 | poi_lat | alp | 57.71875 | 1.10883 | 304.592 | 1598.127 | 1.48438 |
-| Suite2 | poi_lat | fpzip | 56.23438 | 1.13809 | 127.187 | 87.484 | 0.00000 |
-| Suite2 | poi_lat | zstd | 59.45312 | 1.07648 | 320.325 | 727.531 | 3.21875 |
-| Suite2 | poi_lat | lz4 | 63.60938 | 1.00614 | 1448.886 | 2256.749 | 7.37500 |
-| Suite2 | poi_lat | Best-Fixed-Univariate | 56.23438 | 1.13809 | 127.187 | 87.484 | 0.00000 |
-| Suite2 | poi_lat | M2S-CR | 59.73438 | 1.07141 | 123.967 | 482.052 | 3.50000 |
-| Suite2 | poi_lon | gorilla | 66.09375 | 0.96832 | 615.200 | 620.606 | 9.12500 |
-| Suite2 | poi_lon | chimp | 63.35938 | 1.01011 | 584.809 | 641.705 | 6.39062 |
-| Suite2 | poi_lon | chimp128 | 63.25781 | 1.01173 | 446.650 | 517.956 | 6.28906 |
-| Suite2 | poi_lon | patas | 75.89062 | 0.84332 | 715.271 | 1136.357 | 18.92188 |
-| Suite2 | poi_lon | elf | 68.12500 | 0.93945 | 137.061 | 244.348 | 11.15625 |
-| Suite2 | poi_lon | alp | 56.96875 | 1.12342 | 306.380 | 1971.600 | 0.00000 |
-| Suite2 | poi_lon | fpzip | 60.65625 | 1.05513 | 85.534 | 64.616 | 3.68750 |
-| Suite2 | poi_lon | zstd | 61.29688 | 1.04410 | 439.839 | 718.030 | 4.32812 |
-| Suite2 | poi_lon | lz4 | 64.17969 | 0.99720 | 2015.252 | 2420.804 | 7.21094 |
-| Suite2 | poi_lon | Best-Fixed-Univariate | 56.96875 | 1.12342 | 306.380 | 1971.600 | 0.00000 |
-| Suite2 | poi_lon | M2S-CR | 61.73438 | 1.03670 | 194.575 | 510.787 | 4.76562 |
-| Suite2 | ssd_hdd_benchmarks_f | gorilla | 46.78125 | 1.36807 | 647.794 | 658.733 | 37.42969 |
-| Suite2 | ssd_hdd_benchmarks_f | chimp | 43.10156 | 1.48486 | 690.434 | 742.231 | 33.75000 |
-| Suite2 | ssd_hdd_benchmarks_f | chimp128 | 15.48438 | 4.13320 | 738.351 | 930.698 | 6.13281 |
-| Suite2 | ssd_hdd_benchmarks_f | patas | 20.60156 | 3.10656 | 806.696 | 1306.122 | 11.25000 |
-| Suite2 | ssd_hdd_benchmarks_f | elf | 16.41406 | 3.89910 | 269.962 | 326.648 | 7.06250 |
-| Suite2 | ssd_hdd_benchmarks_f | alp | 17.17188 | 3.72702 | 324.294 | 2036.291 | 7.82031 |
-| Suite2 | ssd_hdd_benchmarks_f | fpzip | 44.39844 | 1.44149 | 147.705 | 105.143 | 35.04688 |
-| Suite2 | ssd_hdd_benchmarks_f | zstd | 9.35156 | 6.84378 | 413.654 | 874.186 | 0.00000 |
-| Suite2 | ssd_hdd_benchmarks_f | lz4 | 20.39844 | 3.13750 | 1036.437 | 1693.962 | 11.04688 |
-| Suite2 | ssd_hdd_benchmarks_f | Best-Fixed-Univariate | 9.35156 | 6.84378 | 413.654 | 874.186 | 0.00000 |
-| Suite2 | ssd_hdd_benchmarks_f | M2S-CR | 17.39062 | 3.68014 | 204.325 | 857.981 | 8.03906 |
-| Suite2 | stocks_de | gorilla | 49.03125 | 1.30529 | 618.217 | 661.552 | 38.46875 |
-| Suite2 | stocks_de | chimp | 46.36719 | 1.38029 | 622.729 | 641.303 | 35.80469 |
-| Suite2 | stocks_de | chimp128 | 15.25000 | 4.19672 | 844.972 | 952.558 | 4.68750 |
-| Suite2 | stocks_de | patas | 23.19531 | 2.75918 | 825.141 | 1269.881 | 12.63281 |
-| Suite2 | stocks_de | elf | 12.97656 | 4.93197 | 199.251 | 243.324 | 2.41406 |
-| Suite2 | stocks_de | alp | 10.56250 | 6.05917 | 341.461 | 1717.761 | 0.00000 |
-| Suite2 | stocks_de | fpzip | 43.15625 | 1.48298 | 158.945 | 111.790 | 32.59375 |
-| Suite2 | stocks_de | zstd | 14.42969 | 4.43530 | 327.877 | 777.820 | 3.86719 |
-| Suite2 | stocks_de | lz4 | 23.53125 | 2.71979 | 895.203 | 1572.059 | 12.96875 |
-| Suite2 | stocks_de | Best-Fixed-Univariate | 10.56250 | 6.05917 | 341.461 | 1717.761 | 0.00000 |
-| Suite2 | stocks_de | M2S-CR | 10.78125 | 5.93623 | 195.663 | 815.855 | 0.21875 |
-| Suite2 | stocks_uk | gorilla | 9.25781 | 6.91308 | 725.919 | 974.426 | 2.07031 |
-| Suite2 | stocks_uk | chimp | 13.77344 | 4.64663 | 622.492 | 836.687 | 6.58594 |
-| Suite2 | stocks_uk | chimp128 | 20.75000 | 3.08434 | 682.041 | 812.537 | 13.56250 |
-| Suite2 | stocks_uk | patas | 24.03125 | 2.66320 | 988.298 | 1653.947 | 16.84375 |
-| Suite2 | stocks_uk | elf | 9.32031 | 6.86672 | 202.712 | 321.343 | 2.13281 |
-| Suite2 | stocks_uk | alp | 9.17188 | 6.97785 | 357.183 | 1758.695 | 1.98438 |
-| Suite2 | stocks_uk | fpzip | 44.30469 | 1.44454 | 176.392 | 109.118 | 37.11719 |
-| Suite2 | stocks_uk | zstd | 7.18750 | 8.90435 | 369.159 | 659.369 | 0.00000 |
-| Suite2 | stocks_uk | lz4 | 14.96875 | 4.27557 | 1146.376 | 1707.378 | 7.78125 |
-| Suite2 | stocks_uk | Best-Fixed-Univariate | 7.18750 | 8.90435 | 369.159 | 659.369 | 0.00000 |
-| Suite2 | stocks_uk | M2S-CR | 9.39062 | 6.81531 | 208.602 | 876.712 | 2.20312 |
-| Suite2 | stocks_usa_c | gorilla | 29.21094 | 2.19096 | 734.050 | 820.677 | 22.69531 |
-| Suite2 | stocks_usa_c | chimp | 27.10156 | 2.36149 | 824.560 | 902.004 | 20.58594 |
-| Suite2 | stocks_usa_c | chimp128 | 11.71875 | 5.46133 | 912.859 | 1008.991 | 5.20312 |
-| Suite2 | stocks_usa_c | patas | 19.31250 | 3.31392 | 938.159 | 1485.403 | 12.79688 |
-| Suite2 | stocks_usa_c | elf | 6.51562 | 9.82254 | 300.128 | 480.413 | 0.00000 |
-| Suite2 | stocks_usa_c | alp | 7.17188 | 8.92375 | 233.577 | 977.799 | 0.65625 |
-| Suite2 | stocks_usa_c | fpzip | 24.90625 | 2.56964 | 221.381 | 158.517 | 18.39062 |
-| Suite2 | stocks_usa_c | zstd | 7.13281 | 8.97262 | 448.434 | 937.729 | 0.61719 |
-| Suite2 | stocks_usa_c | lz4 | 14.66406 | 4.36441 | 1285.221 | 1778.164 | 8.14844 |
-| Suite2 | stocks_usa_c | Best-Fixed-Univariate | 6.51562 | 9.82254 | 300.128 | 480.413 | 0.00000 |
-| Suite2 | stocks_usa_c | M2S-CR | 7.39062 | 8.65962 | 191.304 | 783.773 | 0.87500 |
+| Suite | Dataset | Method | Raw payload bpv | Same-framing bpv | CR | Encode MB/s | Decode MB/s | Gap to best fixed bpv |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Suite1 | bitcoin_transactions_f_tw | gorilla | 62.76636 | 62.89209 | 1.01965 | 551.074 | 544.454 | 25.30127 |
+| Suite1 | bitcoin_transactions_f_tw | chimp | 58.25854 | 58.38428 | 1.09855 | 544.655 | 427.178 | 20.79346 |
+| Suite1 | bitcoin_transactions_f_tw | chimp128 | 53.13837 | 53.26410 | 1.20440 | 381.074 | 462.769 | 15.67328 |
+| Suite1 | bitcoin_transactions_f_tw | patas | 62.47015 | 62.59589 | 1.02449 | 708.437 | 849.402 | 25.00507 |
+| Suite1 | bitcoin_transactions_f_tw | elf | 39.01288 | 39.13861 | 1.64048 | 119.963 | 189.439 | 1.54779 |
+| Suite1 | bitcoin_transactions_f_tw | alp | 37.46509 | 37.59082 | 1.70826 | 276.926 | 1401.236 | 0.00000 |
+| Suite1 | bitcoin_transactions_f_tw | fpzip | 56.65735 | 56.78308 | 1.12960 | 122.047 | 77.679 | 19.19226 |
+| Suite1 | bitcoin_transactions_f_tw | zstd | 48.10950 | 48.29828 | 1.33030 | 225.502 | 706.669 | 10.64441 |
+| Suite1 | bitcoin_transactions_f_tw | lz4 | 54.50415 | 54.52051 | 1.17422 | 568.571 | 1752.853 | 17.03906 |
+| Suite1 | bitcoin_transactions_f_tw | shuffle_zstd | 57.11115 | 57.27356 | 1.12062 | 452.780 | 1126.947 | 19.64606 |
+| Suite1 | bitcoin_transactions_f_tw | shuffle_lz4 | 57.98364 | 58.00000 | 1.10376 | 1437.341 | 1228.705 | 20.51855 |
+| Suite1 | bitcoin_transactions_f_tw | delta_shuffle_zstd | 58.16235 | 58.38434 | 1.10037 | 277.830 | 567.337 | 20.69727 |
+| Suite1 | bitcoin_transactions_f_tw | Best-Fixed-Univariate | 37.46509 | 37.59082 | 1.70826 | 276.926 | 1401.236 | 0.00000 |
+| Suite1 | bitcoin_transactions_f_tw | M2S-CR | 39.14886 | 39.33710 | 1.62696 | 106.693 | 183.362 | 1.87201 |
+| Suite1 | bitcoin_transactions_f_tw | alp-native-bulk | 36.79907 | — | 1.73917 | 702.365 | 3629.898 | -0.66602 |
+| Suite1 | bitcoin_transactions_f_tw | zstd-native-bulk | 38.58307 | — | 1.65876 | 197.158 | 1206.483 | 1.11798 |
+| Suite1 | city_temperature_f_tw | gorilla | 55.20398 | 55.32971 | 1.15934 | 646.653 | 666.628 | 44.37756 |
+| Suite1 | city_temperature_f_tw | chimp | 41.66864 | 41.79437 | 1.53593 | 459.713 | 577.825 | 30.84222 |
+| Suite1 | city_temperature_f_tw | chimp128 | 20.66107 | 20.78680 | 3.09761 | 475.133 | 765.144 | 9.83466 |
+| Suite1 | city_temperature_f_tw | patas | 23.19934 | 23.32507 | 2.75870 | 848.321 | 1514.907 | 12.37292 |
+| Suite1 | city_temperature_f_tw | elf | 13.47418 | 13.59991 | 4.74982 | 219.496 | 301.366 | 2.64777 |
+| Suite1 | city_temperature_f_tw | alp | 10.82642 | 10.95215 | 5.91147 | 282.065 | 1984.485 | 0.00000 |
+| Suite1 | city_temperature_f_tw | fpzip | 45.26752 | 45.39325 | 1.41382 | 139.571 | 93.516 | 34.44110 |
+| Suite1 | city_temperature_f_tw | zstd | 14.74200 | 14.98749 | 4.34134 | 231.274 | 732.174 | 3.91559 |
+| Suite1 | city_temperature_f_tw | lz4 | 25.84857 | 25.86493 | 2.47596 | 671.208 | 1487.198 | 15.02216 |
+| Suite1 | city_temperature_f_tw | shuffle_zstd | 15.50360 | 15.69189 | 4.12807 | 356.170 | 637.105 | 4.67719 |
+| Suite1 | city_temperature_f_tw | shuffle_lz4 | 24.94995 | 24.96631 | 2.56514 | 657.743 | 974.861 | 14.12354 |
+| Suite1 | city_temperature_f_tw | delta_shuffle_zstd | 17.58710 | 17.76355 | 3.63903 | 219.921 | 439.299 | 6.76068 |
+| Suite1 | city_temperature_f_tw | Best-Fixed-Univariate | 10.82642 | 10.95215 | 5.91147 | 282.065 | 1984.485 | 0.00000 |
+| Suite1 | city_temperature_f_tw | M2S-CR | 10.58746 | 10.77570 | 5.93929 | 245.047 | 1501.279 | -0.05072 |
+| Suite1 | city_temperature_f_tw | alp-native-bulk | 10.84485 | — | 5.90142 | 940.375 | 5720.421 | 0.01843 |
+| Suite1 | city_temperature_f_tw | zstd-native-bulk | 13.96881 | — | 4.58164 | 465.148 | 1186.146 | 3.14240 |
+| Suite1 | food_prices_tw | gorilla | 36.85455 | 36.98029 | 1.73656 | 643.911 | 768.011 | 23.32318 |
+| Suite1 | food_prices_tw | chimp | 30.38629 | 30.51202 | 2.10621 | 472.099 | 671.105 | 16.85492 |
+| Suite1 | food_prices_tw | chimp128 | 21.58191 | 21.70764 | 2.96545 | 482.787 | 631.715 | 8.05054 |
+| Suite1 | food_prices_tw | patas | 25.24243 | 25.36816 | 2.53541 | 678.060 | 1079.865 | 11.71106 |
+| Suite1 | food_prices_tw | elf | 13.53137 | 13.65710 | 4.72975 | 190.220 | 298.743 | 0.00000 |
+| Suite1 | food_prices_tw | alp | 18.72852 | 18.85425 | 3.41725 | 202.155 | 1505.394 | 5.19714 |
+| Suite1 | food_prices_tw | fpzip | 35.50940 | 35.63513 | 1.80234 | 170.670 | 114.508 | 21.97803 |
+| Suite1 | food_prices_tw | zstd | 18.35547 | 18.56299 | 3.48670 | 282.633 | 702.224 | 4.82410 |
+| Suite1 | food_prices_tw | lz4 | 25.97528 | 25.99164 | 2.46388 | 635.152 | 1627.872 | 12.44391 |
+| Suite1 | food_prices_tw | shuffle_zstd | 25.41742 | 25.60730 | 2.51796 | 309.570 | 553.679 | 11.88605 |
+| Suite1 | food_prices_tw | shuffle_lz4 | 34.81873 | 34.83508 | 1.83809 | 602.813 | 915.190 | 21.28735 |
+| Suite1 | food_prices_tw | delta_shuffle_zstd | 27.89197 | 28.09326 | 2.29457 | 214.945 | 394.172 | 14.36060 |
+| Suite1 | food_prices_tw | Best-Fixed-Univariate | 13.53137 | 13.65710 | 4.72975 | 190.220 | 298.743 | 0.00000 |
+| Suite1 | food_prices_tw | M2S-CR | 21.65845 | 21.84668 | 2.92951 | 293.399 | 548.650 | 8.31531 |
+| Suite1 | food_prices_tw | alp-native-bulk | 18.90344 | — | 3.38563 | 895.492 | 7422.548 | 5.37207 |
+| Suite1 | food_prices_tw | zstd-native-bulk | 16.51514 | — | 3.87523 | 366.035 | 1047.771 | 2.98376 |
+| Suite1 | gov26_tw | gorilla | 2.81274 | 2.93848 | 22.75358 | 1839.652 | 2168.581 | 2.21704 |
+| Suite1 | gov26_tw | chimp | 2.66467 | 2.79041 | 24.01796 | 1614.846 | 1535.286 | 2.06897 |
+| Suite1 | gov26_tw | chimp128 | 9.56366 | 9.68939 | 6.69200 | 1008.233 | 1127.955 | 8.96796 |
+| Suite1 | gov26_tw | patas | 16.49884 | 16.62457 | 3.87906 | 1034.002 | 1698.811 | 15.90314 |
+| Suite1 | gov26_tw | elf | 4.45972 | 4.58545 | 14.35069 | 784.616 | 826.428 | 3.86401 |
+| Suite1 | gov26_tw | alp | 0.94458 | 1.07031 | 67.75498 | 319.277 | 2522.101 | 0.34888 |
+| Suite1 | gov26_tw | fpzip | 1.47235 | 1.59808 | 43.46789 | 615.430 | 446.452 | 0.87665 |
+| Suite1 | gov26_tw | zstd | 0.59570 | 0.78394 | 107.43607 | 2560.081 | 2370.874 | 0.00000 |
+| Suite1 | gov26_tw | lz4 | 1.08435 | 1.10071 | 59.02150 | 3600.014 | 2994.870 | 0.48865 |
+| Suite1 | gov26_tw | shuffle_zstd | 0.69305 | 0.88013 | 92.34487 | 1463.182 | 1063.781 | 0.09735 |
+| Suite1 | gov26_tw | shuffle_lz4 | 1.21088 | 1.22723 | 52.85428 | 2042.777 | 1155.463 | 0.61517 |
+| Suite1 | gov26_tw | delta_shuffle_zstd | 0.83160 | 1.02234 | 76.95971 | 552.299 | 645.595 | 0.23590 |
+| Suite1 | gov26_tw | Best-Fixed-Univariate | 0.59570 | 0.78394 | 107.43607 | 2560.081 | 2370.874 | 0.00000 |
+| Suite1 | gov26_tw | M2S-CR | 0.65143 | 0.83966 | 76.22127 | 717.006 | 1821.377 | 0.24396 |
+| Suite1 | gov26_tw | alp-native-bulk | 0.88257 | — | 72.51563 | 1093.105 | 10168.207 | 0.28687 |
+| Suite1 | gov26_tw | zstd-native-bulk | 0.43768 | — | 146.22452 | 3002.941 | 3149.189 | -0.15802 |
+| Suite1 | nyc29_tw | gorilla | 31.30084 | 31.42657 | 2.04467 | 663.146 | 736.928 | 2.41064 |
+| Suite1 | nyc29_tw | chimp | 30.60980 | 30.73553 | 2.09083 | 626.874 | 675.109 | 1.71960 |
+| Suite1 | nyc29_tw | chimp128 | 29.81311 | 29.93884 | 2.14671 | 454.314 | 624.311 | 0.92291 |
+| Suite1 | nyc29_tw | patas | 40.14606 | 40.27179 | 1.59418 | 746.288 | 990.160 | 11.25586 |
+| Suite1 | nyc29_tw | elf | 33.46643 | 33.59216 | 1.91236 | 202.365 | 314.712 | 4.57623 |
+| Suite1 | nyc29_tw | alp | 41.01892 | 41.14465 | 1.56026 | 315.722 | 2219.993 | 12.12872 |
+| Suite1 | nyc29_tw | fpzip | 28.89020 | 29.01593 | 2.21528 | 178.493 | 131.480 | 0.00000 |
+| Suite1 | nyc29_tw | zstd | 31.58899 | 31.77826 | 2.02602 | 289.852 | 656.520 | 2.69879 |
+| Suite1 | nyc29_tw | lz4 | 38.21210 | 38.22845 | 1.67486 | 665.908 | 1714.637 | 9.32190 |
+| Suite1 | nyc29_tw | shuffle_zstd | 36.68372 | 36.87378 | 1.74464 | 232.420 | 739.093 | 7.79352 |
+| Suite1 | nyc29_tw | shuffle_lz4 | 40.07880 | 40.09515 | 1.59685 | 840.305 | 937.147 | 11.18860 |
+| Suite1 | nyc29_tw | delta_shuffle_zstd | 35.18079 | 35.39758 | 1.81917 | 234.340 | 423.269 | 6.29059 |
+| Suite1 | nyc29_tw | Best-Fixed-Univariate | 28.89020 | 29.01593 | 2.21528 | 178.493 | 131.480 | 0.00000 |
+| Suite1 | nyc29_tw | M2S-CR | 30.08759 | 30.27582 | 2.11390 | 303.026 | 521.405 | 1.38562 |
+| Suite1 | nyc29_tw | alp-native-bulk | 40.55957 | — | 1.57793 | 825.503 | 5968.908 | 11.66937 |
+| Suite1 | nyc29_tw | zstd-native-bulk | 25.80872 | — | 2.47978 | 336.614 | 1029.984 | -3.08148 |
+| Suite2 | air_sensor_f | gorilla | 54.68750 | 54.90625 | 1.17029 | 541.656 | 585.729 | 5.19531 |
+| Suite2 | air_sensor_f | chimp | 51.84375 | 52.06250 | 1.23448 | 577.593 | 633.271 | 2.35156 |
+| Suite2 | air_sensor_f | chimp128 | 51.88281 | 52.10156 | 1.23355 | 364.218 | 570.077 | 2.39062 |
+| Suite2 | air_sensor_f | patas | 65.46094 | 65.67969 | 0.97768 | 429.013 | 623.155 | 15.96875 |
+| Suite2 | air_sensor_f | elf | 56.85156 | 57.07031 | 1.12574 | 149.751 | 231.334 | 7.35938 |
+| Suite2 | air_sensor_f | alp | 53.29688 | 53.51562 | 1.20082 | 304.581 | 1519.289 | 3.80469 |
+| Suite2 | air_sensor_f | fpzip | 49.49219 | 49.71094 | 1.29313 | 137.971 | 85.051 | 0.00000 |
+| Suite2 | air_sensor_f | zstd | 59.97656 | 60.25781 | 1.06708 | 557.658 | 792.646 | 10.48438 |
+| Suite2 | air_sensor_f | lz4 | 64.17969 | 64.55469 | 0.99720 | 2279.355 | 2102.670 | 14.68750 |
+| Suite2 | air_sensor_f | shuffle_zstd | 51.32812 | 51.03125 | 1.24688 | 436.441 | 875.027 | 1.83594 |
+| Suite2 | air_sensor_f | shuffle_lz4 | 52.78125 | 52.89062 | 1.21255 | 1250.496 | 1016.251 | 3.28906 |
+| Suite2 | air_sensor_f | delta_shuffle_zstd | 51.34375 | 51.79688 | 1.24650 | 234.896 | 473.800 | 1.85156 |
+| Suite2 | air_sensor_f | Best-Fixed-Univariate | 49.49219 | 49.71094 | 1.29313 | 137.971 | 85.051 | 0.00000 |
+| Suite2 | air_sensor_f | M2S-CR | 56.78906 | 57.07031 | 1.12142 | 113.920 | 202.843 | 7.57812 |
+| Suite2 | arade4 | gorilla | 58.10156 | 58.32031 | 1.10152 | 531.086 | 571.748 | 33.30469 |
+| Suite2 | arade4 | chimp | 55.89062 | 56.10938 | 1.14509 | 485.481 | 610.432 | 31.09375 |
+| Suite2 | arade4 | chimp128 | 48.53906 | 48.75781 | 1.31853 | 390.077 | 551.799 | 23.74219 |
+| Suite2 | arade4 | patas | 58.68750 | 58.90625 | 1.09052 | 705.903 | 841.413 | 33.89062 |
+| Suite2 | arade4 | elf | 30.89844 | 31.11719 | 2.07130 | 157.836 | 230.663 | 6.10156 |
+| Suite2 | arade4 | alp | 24.79688 | 25.01562 | 2.58097 | 246.146 | 1024.000 | 0.00000 |
+| Suite2 | arade4 | fpzip | 53.03906 | 53.25781 | 1.20666 | 122.692 | 76.360 | 28.24219 |
+| Suite2 | arade4 | zstd | 45.01562 | 45.29688 | 1.42173 | 227.929 | 637.460 | 20.21875 |
+| Suite2 | arade4 | lz4 | 51.85156 | 51.96094 | 1.23429 | 518.350 | 1510.603 | 27.05469 |
+| Suite2 | arade4 | shuffle_zstd | 56.29688 | 56.57031 | 1.13683 | 538.062 | 1079.173 | 31.50000 |
+| Suite2 | arade4 | shuffle_lz4 | 56.62500 | 56.73438 | 1.13024 | 1611.013 | 1090.812 | 31.82812 |
+| Suite2 | arade4 | delta_shuffle_zstd | 57.99219 | 57.87500 | 1.10360 | 255.258 | 379.998 | 33.19531 |
+| Suite2 | arade4 | Best-Fixed-Univariate | 24.79688 | 25.01562 | 2.58097 | 246.146 | 1024.000 | 0.00000 |
+| Suite2 | arade4 | M2S-CR | 24.73438 | 25.01562 | 2.55840 | 199.367 | 872.510 | 0.21875 |
+| Suite2 | basel_temp_f | gorilla | 65.34375 | 65.56250 | 0.97944 | 574.756 | 586.988 | 33.50000 |
+| Suite2 | basel_temp_f | chimp | 55.28906 | 55.50781 | 1.15755 | 569.997 | 587.409 | 23.44531 |
+| Suite2 | basel_temp_f | chimp128 | 36.88281 | 37.10156 | 1.73523 | 381.236 | 512.384 | 5.03906 |
+| Suite2 | basel_temp_f | patas | 44.53906 | 44.75781 | 1.43694 | 732.279 | 1037.093 | 12.69531 |
+| Suite2 | basel_temp_f | elf | 35.12500 | 35.34375 | 1.82206 | 171.227 | 246.844 | 3.28125 |
+| Suite2 | basel_temp_f | alp | 31.84375 | 32.06250 | 2.00981 | 328.864 | 1737.433 | 0.00000 |
+| Suite2 | basel_temp_f | fpzip | 53.27344 | 53.49219 | 1.20135 | 99.781 | 77.295 | 21.42969 |
+| Suite2 | basel_temp_f | zstd | 32.48438 | 32.77344 | 1.97018 | 261.266 | 654.209 | 0.64062 |
+| Suite2 | basel_temp_f | lz4 | 39.59375 | 39.70312 | 1.61642 | 672.854 | 1556.231 | 7.75000 |
+| Suite2 | basel_temp_f | shuffle_zstd | 57.62500 | 57.96875 | 1.11063 | 483.760 | 998.051 | 25.78125 |
+| Suite2 | basel_temp_f | shuffle_lz4 | 58.39062 | 58.50000 | 1.09607 | 1003.675 | 846.019 | 26.54688 |
+| Suite2 | basel_temp_f | delta_shuffle_zstd | 53.46875 | 53.76562 | 1.19696 | 197.965 | 324.513 | 21.62500 |
+| Suite2 | basel_temp_f | Best-Fixed-Univariate | 31.84375 | 32.06250 | 2.00981 | 328.864 | 1737.433 | 0.00000 |
+| Suite2 | basel_temp_f | M2S-CR | 31.78125 | 32.06250 | 1.99610 | 184.579 | 783.474 | 0.21875 |
+| Suite2 | basel_wind_f | gorilla | 59.60938 | 59.82812 | 1.07366 | 589.353 | 624.724 | 29.73438 |
+| Suite2 | basel_wind_f | chimp | 53.30469 | 53.52344 | 1.20064 | 625.344 | 649.695 | 23.42969 |
+| Suite2 | basel_wind_f | chimp128 | 38.15625 | 38.37500 | 1.67731 | 434.013 | 638.305 | 8.28125 |
+| Suite2 | basel_wind_f | patas | 48.91406 | 49.13281 | 1.30842 | 689.736 | 917.049 | 19.03906 |
+| Suite2 | basel_wind_f | elf | 32.89844 | 33.11719 | 1.94538 | 140.003 | 213.522 | 3.02344 |
+| Suite2 | basel_wind_f | alp | 29.87500 | 30.09375 | 2.14226 | 281.870 | 1356.066 | 0.00000 |
+| Suite2 | basel_wind_f | fpzip | 50.53125 | 50.75000 | 1.26654 | 143.611 | 98.872 | 20.65625 |
+| Suite2 | basel_wind_f | zstd | 31.15625 | 31.49219 | 2.05416 | 260.967 | 606.860 | 1.28125 |
+| Suite2 | basel_wind_f | lz4 | 38.20312 | 38.31250 | 1.67526 | 580.129 | 1218.322 | 8.32812 |
+| Suite2 | basel_wind_f | shuffle_zstd | 56.66406 | 56.92969 | 1.12946 | 476.362 | 1013.234 | 26.78906 |
+| Suite2 | basel_wind_f | shuffle_lz4 | 56.90625 | 57.01562 | 1.12466 | 1310.720 | 1051.335 | 27.03125 |
+| Suite2 | basel_wind_f | delta_shuffle_zstd | 56.50781 | 56.46875 | 1.13259 | 254.766 | 382.143 | 26.63281 |
+| Suite2 | basel_wind_f | Best-Fixed-Univariate | 29.87500 | 30.09375 | 2.14226 | 281.870 | 1356.066 | 0.00000 |
+| Suite2 | basel_wind_f | M2S-CR | 29.81250 | 30.09375 | 2.12669 | 186.317 | 801.252 | 0.21875 |
+| Suite2 | bird_migration_f | gorilla | 49.30469 | 49.52344 | 1.29805 | 512.737 | 460.095 | 31.97656 |
+| Suite2 | bird_migration_f | chimp | 40.86719 | 41.08594 | 1.56605 | 562.560 | 691.308 | 23.53906 |
+| Suite2 | bird_migration_f | chimp128 | 20.42969 | 20.64844 | 3.13270 | 627.980 | 778.781 | 3.10156 |
+| Suite2 | bird_migration_f | patas | 29.60156 | 29.82031 | 2.16205 | 779.003 | 1097.976 | 12.27344 |
+| Suite2 | bird_migration_f | elf | 21.35938 | 21.57812 | 2.99634 | 154.987 | 274.099 | 4.03125 |
+| Suite2 | bird_migration_f | alp | 17.32812 | 17.54688 | 3.69342 | 334.736 | 1658.299 | 0.00000 |
+| Suite2 | bird_migration_f | fpzip | 39.14062 | 39.35938 | 1.63513 | 149.336 | 108.870 | 21.81250 |
+| Suite2 | bird_migration_f | zstd | 20.17188 | 20.44531 | 3.17273 | 321.722 | 683.236 | 2.84375 |
+| Suite2 | bird_migration_f | lz4 | 29.88281 | 29.99219 | 2.14170 | 837.371 | 1468.627 | 12.55469 |
+| Suite2 | bird_migration_f | shuffle_zstd | 42.13281 | 42.41406 | 1.51901 | 308.236 | 566.568 | 24.80469 |
+| Suite2 | bird_migration_f | shuffle_lz4 | 46.19531 | 46.30469 | 1.38542 | 934.946 | 1041.576 | 28.86719 |
+| Suite2 | bird_migration_f | delta_shuffle_zstd | 43.15625 | 43.50000 | 1.48298 | 199.508 | 390.188 | 25.82812 |
+| Suite2 | bird_migration_f | Best-Fixed-Univariate | 17.32812 | 17.54688 | 3.69342 | 334.736 | 1658.299 | 0.00000 |
+| Suite2 | bird_migration_f | M2S-CR | 17.26562 | 17.54688 | 3.64737 | 183.607 | 645.497 | 0.21875 |
+| Suite2 | bitcoin_f | gorilla | 56.61719 | 56.83594 | 1.13040 | 558.609 | 646.567 | 30.66406 |
+| Suite2 | bitcoin_f | chimp | 47.25781 | 47.47656 | 1.35427 | 602.796 | 671.310 | 21.30469 |
+| Suite2 | bitcoin_f | chimp128 | 44.27344 | 44.49219 | 1.44556 | 409.600 | 570.077 | 18.32031 |
+| Suite2 | bitcoin_f | patas | 56.40625 | 56.62500 | 1.13463 | 752.250 | 943.236 | 30.45312 |
+| Suite2 | bitcoin_f | elf | 33.07031 | 33.28906 | 1.93527 | 149.957 | 234.721 | 7.11719 |
+| Suite2 | bitcoin_f | alp | 25.95312 | 26.17188 | 2.46598 | 329.565 | 1639.712 | 0.00000 |
+| Suite2 | bitcoin_f | fpzip | 44.76562 | 44.98438 | 1.42967 | 146.043 | 97.124 | 18.81250 |
+| Suite2 | bitcoin_f | zstd | 46.71094 | 46.99219 | 1.37013 | 228.718 | 600.190 | 20.75781 |
+| Suite2 | bitcoin_f | lz4 | 54.47656 | 54.58594 | 1.17482 | 635.827 | 1335.507 | 28.52344 |
+| Suite2 | bitcoin_f | shuffle_zstd | 48.52344 | 48.85938 | 1.31895 | 471.563 | 972.922 | 22.57031 |
+| Suite2 | bitcoin_f | shuffle_lz4 | 49.11719 | 49.22656 | 1.30301 | 1349.143 | 1008.246 | 23.16406 |
+| Suite2 | bitcoin_f | delta_shuffle_zstd | 49.50781 | 49.84375 | 1.29273 | 247.283 | 357.292 | 23.55469 |
+| Suite2 | bitcoin_f | Best-Fixed-Univariate | 25.95312 | 26.17188 | 2.46598 | 329.565 | 1639.712 | 0.00000 |
+| Suite2 | bitcoin_f | M2S-CR | 25.89062 | 26.17188 | 2.44537 | 211.718 | 881.429 | 0.21875 |
+| Suite2 | bitcoin_transactions_f | gorilla | 59.52344 | 59.74219 | 1.07521 | 564.304 | 622.540 | 28.49219 |
+| Suite2 | bitcoin_transactions_f | chimp | 54.46875 | 54.68750 | 1.17499 | 589.140 | 594.701 | 23.43750 |
+| Suite2 | bitcoin_transactions_f | chimp128 | 51.07031 | 51.28906 | 1.25317 | 390.318 | 554.788 | 20.03906 |
+| Suite2 | bitcoin_transactions_f | patas | 61.86719 | 62.08594 | 1.03447 | 783.099 | 925.022 | 30.83594 |
+| Suite2 | bitcoin_transactions_f | elf | 34.39062 | 34.60938 | 1.86097 | 143.124 | 223.039 | 3.35938 |
+| Suite2 | bitcoin_transactions_f | alp | 31.03125 | 31.25000 | 2.06244 | 348.240 | 1754.927 | 0.00000 |
+| Suite2 | bitcoin_transactions_f | fpzip | 53.53125 | 53.75000 | 1.19556 | 132.046 | 84.276 | 22.50000 |
+| Suite2 | bitcoin_transactions_f | zstd | 44.58594 | 44.86719 | 1.43543 | 221.981 | 604.219 | 13.55469 |
+| Suite2 | bitcoin_transactions_f | lz4 | 50.89062 | 51.00000 | 1.25760 | 687.421 | 1480.304 | 19.85938 |
+| Suite2 | bitcoin_transactions_f | shuffle_zstd | 53.14062 | 53.42969 | 1.20435 | 463.375 | 950.458 | 22.10938 |
+| Suite2 | bitcoin_transactions_f | shuffle_lz4 | 54.10156 | 54.21094 | 1.18296 | 1103.151 | 1049.718 | 23.07031 |
+| Suite2 | bitcoin_transactions_f | delta_shuffle_zstd | 54.47656 | 54.78906 | 1.17482 | 148.748 | 378.348 | 23.44531 |
+| Suite2 | bitcoin_transactions_f | Best-Fixed-Univariate | 31.03125 | 31.25000 | 2.06244 | 348.240 | 1754.927 | 0.00000 |
+| Suite2 | bitcoin_transactions_f | M2S-CR | 30.96875 | 31.25000 | 2.04800 | 177.816 | 624.581 | 0.21875 |
+| Suite2 | city_temperature_f | gorilla | 62.66406 | 62.88281 | 1.02132 | 564.849 | 594.787 | 51.49219 |
+| Suite2 | city_temperature_f | chimp | 46.93750 | 47.15625 | 1.36352 | 537.075 | 568.415 | 35.76562 |
+| Suite2 | city_temperature_f | chimp128 | 22.94531 | 23.16406 | 2.78924 | 553.925 | 740.553 | 11.77344 |
+| Suite2 | city_temperature_f | patas | 24.00781 | 24.22656 | 2.66580 | 926.697 | 1420.988 | 12.83594 |
+| Suite2 | city_temperature_f | elf | 14.39844 | 14.61719 | 4.44493 | 233.483 | 309.740 | 3.22656 |
+| Suite2 | city_temperature_f | alp | 11.17188 | 11.39062 | 5.72867 | 343.725 | 1777.777 | 0.00000 |
+| Suite2 | city_temperature_f | fpzip | 50.52344 | 50.74219 | 1.26674 | 130.396 | 88.955 | 39.35156 |
+| Suite2 | city_temperature_f | zstd | 17.78906 | 18.09375 | 3.59772 | 318.842 | 635.482 | 6.61719 |
+| Suite2 | city_temperature_f | lz4 | 30.15625 | 30.26562 | 2.12228 | 681.531 | 1395.571 | 18.98438 |
+| Suite2 | city_temperature_f | shuffle_zstd | 17.82031 | 18.10156 | 3.59141 | 331.983 | 577.593 | 6.64844 |
+| Suite2 | city_temperature_f | shuffle_lz4 | 27.85938 | 27.96875 | 2.29725 | 689.272 | 761.268 | 16.68750 |
+| Suite2 | city_temperature_f | delta_shuffle_zstd | 19.76562 | 20.05469 | 3.23794 | 188.170 | 365.812 | 8.59375 |
+| Suite2 | city_temperature_f | Best-Fixed-Univariate | 11.17188 | 11.39062 | 5.72867 | 343.725 | 1777.777 | 0.00000 |
+| Suite2 | city_temperature_f | M2S-CR | 11.10938 | 11.39062 | 5.61866 | 212.255 | 810.367 | 0.21875 |
+| Suite2 | cms1 | gorilla | 56.05469 | 56.27344 | 1.14174 | 604.933 | 655.780 | 15.15625 |
+| Suite2 | cms1 | chimp | 54.10156 | 54.32031 | 1.18296 | 608.212 | 642.560 | 13.20312 |
+| Suite2 | cms1 | chimp128 | 46.67969 | 46.89844 | 1.37105 | 397.053 | 526.072 | 5.78125 |
+| Suite2 | cms1 | patas | 56.10156 | 56.32031 | 1.14079 | 514.541 | 477.278 | 15.20312 |
+| Suite2 | cms1 | elf | 40.89844 | 41.11719 | 1.56485 | 125.988 | 193.788 | 0.00000 |
+| Suite2 | cms1 | alp | 41.95312 | 42.17188 | 1.52551 | 251.551 | 1495.982 | 1.05469 |
+| Suite2 | cms1 | fpzip | 52.24219 | 52.46094 | 1.22506 | 133.679 | 80.666 | 11.34375 |
+| Suite2 | cms1 | zstd | 48.27344 | 48.56250 | 1.32578 | 236.845 | 651.400 | 7.37500 |
+| Suite2 | cms1 | lz4 | 54.17969 | 54.28906 | 1.18125 | 679.665 | 1587.289 | 13.28125 |
+| Suite2 | cms1 | shuffle_zstd | 54.17188 | 54.45312 | 1.18142 | 318.025 | 615.431 | 13.27344 |
+| Suite2 | cms1 | shuffle_lz4 | 56.52344 | 56.63281 | 1.13227 | 1195.564 | 984.852 | 15.62500 |
+| Suite2 | cms1 | delta_shuffle_zstd | 56.11719 | 56.39062 | 1.14047 | 194.377 | 345.479 | 15.21875 |
+| Suite2 | cms1 | Best-Fixed-Univariate | 40.89844 | 41.11719 | 1.56485 | 125.988 | 193.788 | 0.00000 |
+| Suite2 | cms1 | M2S-CR | 41.89062 | 42.17188 | 1.51760 | 177.193 | 745.473 | 1.27344 |
+| Suite2 | cms25 | gorilla | 64.96094 | 65.17969 | 0.98521 | 547.703 | 600.499 | 22.32031 |
+| Suite2 | cms25 | chimp | 58.84375 | 59.06250 | 1.08763 | 534.238 | 576.293 | 16.20312 |
+| Suite2 | cms25 | chimp128 | 58.50781 | 58.72656 | 1.09387 | 412.591 | 524.725 | 15.86719 |
+| Suite2 | cms25 | patas | 71.82031 | 72.03906 | 0.89111 | 601.822 | 724.635 | 29.17969 |
+| Suite2 | cms25 | elf | 47.45312 | 47.67188 | 1.34870 | 144.521 | 193.981 | 4.81250 |
+| Suite2 | cms25 | alp | 42.64062 | 42.85938 | 1.50092 | 320.614 | 1614.188 | 0.00000 |
+| Suite2 | cms25 | fpzip | 55.49219 | 55.71094 | 1.15332 | 112.614 | 79.079 | 12.85156 |
+| Suite2 | cms25 | zstd | 60.54688 | 60.82031 | 1.05703 | 452.647 | 803.689 | 17.90625 |
+| Suite2 | cms25 | lz4 | 64.14844 | 64.25781 | 0.99769 | 1800.044 | 2102.128 | 21.50781 |
+| Suite2 | cms25 | shuffle_zstd | 57.64062 | 57.92969 | 1.11033 | 489.952 | 993.451 | 15.00000 |
+| Suite2 | cms25 | shuffle_lz4 | 58.21094 | 58.32031 | 1.09945 | 1403.220 | 1084.172 | 15.57031 |
+| Suite2 | cms25 | delta_shuffle_zstd | 59.57812 | 59.55469 | 1.07422 | 254.134 | 492.189 | 16.93750 |
+| Suite2 | cms25 | Best-Fixed-Univariate | 42.64062 | 42.85938 | 1.50092 | 320.614 | 1614.188 | 0.00000 |
+| Suite2 | cms25 | M2S-CR | 42.57812 | 42.85938 | 1.49326 | 145.664 | 608.618 | 0.21875 |
+| Suite2 | cms9 | gorilla | 15.16406 | 15.38281 | 4.22050 | 598.306 | 827.893 | 6.23438 |
+| Suite2 | cms9 | chimp | 16.83594 | 17.05469 | 3.80139 | 440.691 | 615.616 | 7.90625 |
+| Suite2 | cms9 | chimp128 | 23.81250 | 24.03125 | 2.68766 | 512.962 | 660.326 | 14.88281 |
+| Suite2 | cms9 | patas | 24.72656 | 24.94531 | 2.58831 | 720.049 | 1014.489 | 15.79688 |
+| Suite2 | cms9 | elf | 13.71094 | 13.92969 | 4.66781 | 183.504 | 412.633 | 4.78125 |
+| Suite2 | cms9 | alp | 10.32812 | 10.54688 | 6.19667 | 287.873 | 1244.796 | 1.39844 |
+| Suite2 | cms9 | fpzip | 51.98438 | 52.20312 | 1.23114 | 133.477 | 86.150 | 43.05469 |
+| Suite2 | cms9 | zstd | 12.07031 | 12.32812 | 5.30227 | 335.463 | 682.837 | 3.14062 |
+| Suite2 | cms9 | lz4 | 25.07031 | 25.17969 | 2.55282 | 716.961 | 1308.835 | 16.14062 |
+| Suite2 | cms9 | shuffle_zstd | 8.92969 | 9.21875 | 7.16710 | 460.432 | 528.584 | 0.00000 |
+| Suite2 | cms9 | shuffle_lz4 | 12.13281 | 12.24219 | 5.27495 | 1055.943 | 917.357 | 3.20312 |
+| Suite2 | cms9 | delta_shuffle_zstd | 11.75781 | 12.00781 | 5.44319 | 258.431 | 412.882 | 2.82812 |
+| Suite2 | cms9 | Best-Fixed-Univariate | 8.92969 | 9.21875 | 7.16710 | 460.432 | 528.584 | 0.00000 |
+| Suite2 | cms9 | M2S-CR | 10.26562 | 10.54688 | 6.06815 | 182.519 | 752.734 | 1.61719 |
+| Suite2 | food_prices | gorilla | 30.07812 | 30.29688 | 2.12779 | 771.665 | 822.077 | 19.10156 |
+| Suite2 | food_prices | chimp | 16.70312 | 16.92188 | 3.83162 | 665.205 | 808.448 | 5.72656 |
+| Suite2 | food_prices | chimp128 | 17.82031 | 18.03906 | 3.59141 | 622.587 | 754.467 | 6.84375 |
+| Suite2 | food_prices | patas | 22.28125 | 22.50000 | 2.87237 | 526.039 | 786.331 | 11.30469 |
+| Suite2 | food_prices | elf | 10.97656 | 11.19531 | 5.83060 | 193.518 | 313.858 | 0.00000 |
+| Suite2 | food_prices | alp | 23.76562 | 23.98438 | 2.69297 | 317.138 | 1412.414 | 12.78906 |
+| Suite2 | food_prices | fpzip | 27.85156 | 28.07031 | 2.29790 | 216.685 | 149.489 | 16.87500 |
+| Suite2 | food_prices | zstd | 12.53906 | 12.87500 | 5.10405 | 397.092 | 741.223 | 1.56250 |
+| Suite2 | food_prices | lz4 | 19.03906 | 19.14844 | 3.36151 | 987.702 | 1533.796 | 8.06250 |
+| Suite2 | food_prices | shuffle_zstd | 12.52344 | 12.80469 | 5.11042 | 438.005 | 610.523 | 1.54688 |
+| Suite2 | food_prices | shuffle_lz4 | 19.94531 | 20.05469 | 3.20877 | 507.748 | 645.243 | 8.96875 |
+| Suite2 | food_prices | delta_shuffle_zstd | 14.84375 | 15.07031 | 4.31158 | 225.750 | 384.511 | 3.86719 |
+| Suite2 | food_prices | Best-Fixed-Univariate | 10.97656 | 11.19531 | 5.83060 | 193.518 | 313.858 | 0.00000 |
+| Suite2 | food_prices | M2S-CR | 23.70312 | 23.98438 | 2.66840 | 182.792 | 814.152 | 13.00781 |
+| Suite2 | gov10 | gorilla | 59.50781 | 59.72656 | 1.07549 | 578.572 | 606.007 | 32.37500 |
+| Suite2 | gov10 | chimp | 39.32031 | 39.53906 | 1.62766 | 381.716 | 513.155 | 12.18750 |
+| Suite2 | gov10 | chimp128 | 34.18750 | 34.40625 | 1.87203 | 435.930 | 618.731 | 7.05469 |
+| Suite2 | gov10 | patas | 35.82812 | 36.04688 | 1.78631 | 713.030 | 877.746 | 8.69531 |
+| Suite2 | gov10 | elf | 27.13281 | 27.35156 | 2.35877 | 146.406 | 225.080 | 0.00000 |
+| Suite2 | gov10 | alp | 32.79688 | 33.01562 | 1.95141 | 310.574 | 1515.914 | 5.66406 |
+| Suite2 | gov10 | fpzip | 53.14844 | 53.36719 | 1.20417 | 122.336 | 87.148 | 26.01562 |
+| Suite2 | gov10 | zstd | 27.37500 | 27.64844 | 2.33790 | 198.560 | 410.956 | 0.24219 |
+| Suite2 | gov10 | lz4 | 36.75781 | 36.86719 | 1.74113 | 652.126 | 1225.247 | 9.62500 |
+| Suite2 | gov10 | shuffle_zstd | 33.56250 | 33.87500 | 1.90689 | 277.460 | 511.808 | 6.42969 |
+| Suite2 | gov10 | shuffle_lz4 | 43.17188 | 43.28125 | 1.48245 | 673.573 | 847.244 | 16.03906 |
+| Suite2 | gov10 | delta_shuffle_zstd | 38.58594 | 38.84375 | 1.65864 | 171.237 | 345.406 | 11.45312 |
+| Suite2 | gov10 | Best-Fixed-Univariate | 27.13281 | 27.35156 | 2.35877 | 146.406 | 225.080 | 0.00000 |
+| Suite2 | gov10 | M2S-CR | 32.73438 | 33.01562 | 1.93848 | 180.230 | 810.527 | 5.88281 |
+| Suite2 | gov26 | gorilla | 2.14062 | 2.35938 | 29.89781 | 1228.002 | 1446.328 | 1.99219 |
+| Suite2 | gov26 | chimp | 2.14062 | 2.35938 | 29.89781 | 1546.244 | 1238.960 | 1.99219 |
+| Suite2 | gov26 | chimp128 | 9.14062 | 9.35938 | 7.00171 | 874.093 | 938.803 | 8.99219 |
+| Suite2 | gov26 | patas | 16.14062 | 16.35938 | 3.96515 | 499.817 | 767.113 | 15.99219 |
+| Suite2 | gov26 | elf | 4.07031 | 4.28906 | 15.72361 | 687.768 | 690.958 | 3.92188 |
+| Suite2 | gov26 | alp | 0.17188 | 0.39062 | 372.36364 | 318.445 | 1754.551 | 0.02344 |
+| Suite2 | gov26 | fpzip | 0.57812 | 0.79688 | 110.70270 | 626.108 | 459.502 | 0.42969 |
+| Suite2 | gov26 | zstd | 0.14844 | 0.42969 | 431.15789 | 1129.463 | 1276.410 | 0.00000 |
+| Suite2 | gov26 | lz4 | 0.51562 | 0.62500 | 124.12121 | 2507.497 | 2144.504 | 0.36719 |
+| Suite2 | gov26 | shuffle_zstd | 0.14844 | 0.42969 | 431.15789 | 957.680 | 923.875 | 0.00000 |
+| Suite2 | gov26 | shuffle_lz4 | 0.51562 | 0.62500 | 124.12121 | 1533.221 | 1003.430 | 0.36719 |
+| Suite2 | gov26 | delta_shuffle_zstd | 0.18750 | 0.46875 | 341.33333 | 366.516 | 513.863 | 0.03906 |
+| Suite2 | gov26 | Best-Fixed-Univariate | 0.14844 | 0.39062 | 431.15789 | 1129.463 | 1276.410 | 0.00000 |
+| Suite2 | gov26 | M2S-CR | 0.07031 | 0.35156 | 182.04444 | 349.294 | 889.758 | 0.20312 |
+| Suite2 | gov30 | gorilla | 2.64844 | 2.86719 | 24.16519 | 1330.950 | 1428.920 | 2.23438 |
+| Suite2 | gov30 | chimp | 2.51562 | 2.73438 | 25.44099 | 1430.167 | 1320.225 | 2.10156 |
+| Suite2 | gov30 | chimp128 | 9.38281 | 9.60156 | 6.82098 | 893.835 | 950.900 | 8.96875 |
+| Suite2 | gov30 | patas | 16.35938 | 16.57812 | 3.91213 | 900.913 | 1434.173 | 15.94531 |
+| Suite2 | gov30 | elf | 4.28906 | 4.50781 | 14.92168 | 721.063 | 683.407 | 3.87500 |
+| Suite2 | gov30 | alp | 0.48438 | 0.70312 | 132.12903 | 351.437 | 2174.098 | 0.07031 |
+| Suite2 | gov30 | fpzip | 1.14062 | 1.35938 | 56.10959 | 632.245 | 491.363 | 0.72656 |
+| Suite2 | gov30 | zstd | 0.41406 | 0.69531 | 154.56604 | 1183.986 | 1592.535 | 0.00000 |
+| Suite2 | gov30 | lz4 | 0.79688 | 0.90625 | 80.31373 | 2597.339 | 2018.232 | 0.38281 |
+| Suite2 | gov30 | shuffle_zstd | 0.81250 | 1.09375 | 78.76923 | 992.729 | 1074.079 | 0.39844 |
+| Suite2 | gov30 | shuffle_lz4 | 1.53125 | 1.64062 | 41.79592 | 1510.603 | 1096.360 | 1.11719 |
+| Suite2 | gov30 | delta_shuffle_zstd | 0.88281 | 1.16406 | 72.49558 | 356.360 | 518.415 | 0.46875 |
+| Suite2 | gov30 | Best-Fixed-Univariate | 0.41406 | 0.69531 | 154.56604 | 1183.986 | 1592.535 | 0.00000 |
+| Suite2 | gov30 | M2S-CR | 0.71094 | 0.99219 | 64.50394 | 291.313 | 731.298 | 0.57812 |
+| Suite2 | gov31 | gorilla | 2.28125 | 2.50000 | 28.05479 | 1371.964 | 1603.445 | 2.03906 |
+| Suite2 | gov31 | chimp | 2.28906 | 2.50781 | 27.95904 | 1541.879 | 1319.375 | 2.04688 |
+| Suite2 | gov31 | chimp128 | 9.21875 | 9.43750 | 6.94237 | 941.068 | 1010.111 | 8.97656 |
+| Suite2 | gov31 | patas | 16.20312 | 16.42188 | 3.94986 | 1029.016 | 1625.719 | 15.96094 |
+| Suite2 | gov31 | elf | 4.14844 | 4.36719 | 15.42750 | 768.264 | 936.014 | 3.90625 |
+| Suite2 | gov31 | alp | 0.25000 | 0.46875 | 256.00000 | 351.754 | 2200.968 | 0.00781 |
+| Suite2 | gov31 | fpzip | 0.71875 | 0.93750 | 89.04348 | 659.581 | 464.320 | 0.47656 |
+| Suite2 | gov31 | zstd | 0.24219 | 0.52344 | 264.25806 | 1135.569 | 1333.550 | 0.00000 |
+| Suite2 | gov31 | lz4 | 0.63281 | 0.74219 | 101.13580 | 2421.519 | 1958.404 | 0.39062 |
+| Suite2 | gov31 | shuffle_zstd | 0.44531 | 0.72656 | 143.71930 | 929.747 | 931.544 | 0.20312 |
+| Suite2 | gov31 | shuffle_lz4 | 0.96875 | 1.07812 | 66.06452 | 1656.623 | 1085.752 | 0.72656 |
+| Suite2 | gov31 | delta_shuffle_zstd | 0.52344 | 0.80469 | 122.26866 | 360.310 | 522.949 | 0.28125 |
+| Suite2 | gov31 | Best-Fixed-Univariate | 0.24219 | 0.46875 | 264.25806 | 1135.569 | 1333.550 | 0.00000 |
+| Suite2 | gov31 | M2S-CR | 0.24219 | 0.52344 | 122.26866 | 387.971 | 984.260 | 0.28125 |
+| Suite2 | gov40 | gorilla | 2.25781 | 2.47656 | 28.34602 | 1493.527 | 1563.061 | 1.96094 |
+| Suite2 | gov40 | chimp | 2.27344 | 2.49219 | 28.15120 | 1523.526 | 1364.651 | 1.97656 |
+| Suite2 | gov40 | chimp128 | 9.25781 | 9.47656 | 6.91308 | 940.744 | 1035.520 | 8.96094 |
+| Suite2 | gov40 | patas | 16.22656 | 16.44531 | 3.94415 | 880.671 | 1414.609 | 15.92969 |
+| Suite2 | gov40 | elf | 4.17188 | 4.39062 | 15.34082 | 312.219 | 476.806 | 3.87500 |
+| Suite2 | gov40 | alp | 0.40625 | 0.62500 | 157.53846 | 322.698 | 1997.560 | 0.10938 |
+| Suite2 | gov40 | fpzip | 0.85156 | 1.07031 | 75.15596 | 589.522 | 455.491 | 0.55469 |
+| Suite2 | gov40 | zstd | 0.29688 | 0.57812 | 215.57895 | 1133.057 | 1263.223 | 0.00000 |
+| Suite2 | gov40 | lz4 | 0.67969 | 0.78906 | 94.16092 | 2489.214 | 1908.667 | 0.38281 |
+| Suite2 | gov40 | shuffle_zstd | 0.34375 | 0.62500 | 186.18182 | 974.310 | 923.563 | 0.04688 |
+| Suite2 | gov40 | shuffle_lz4 | 0.68750 | 0.79688 | 93.09091 | 1518.442 | 1083.311 | 0.39062 |
+| Suite2 | gov40 | delta_shuffle_zstd | 0.42969 | 0.71094 | 148.94545 | 355.988 | 505.367 | 0.13281 |
+| Suite2 | gov40 | Best-Fixed-Univariate | 0.29688 | 0.57812 | 215.57895 | 1133.057 | 1263.223 | 0.00000 |
+| Suite2 | gov40 | M2S-CR | 0.39844 | 0.67969 | 94.16092 | 354.571 | 870.748 | 0.38281 |
+| Suite2 | medicare1 | gorilla | 42.91406 | 43.13281 | 1.49135 | 541.334 | 617.472 | 17.52344 |
+| Suite2 | medicare1 | chimp | 40.84375 | 41.06250 | 1.56695 | 473.252 | 361.454 | 15.45312 |
+| Suite2 | medicare1 | chimp128 | 26.19531 | 26.41406 | 2.44319 | 458.987 | 646.057 | 0.80469 |
+| Suite2 | medicare1 | patas | 33.84375 | 34.06250 | 1.89104 | 644.735 | 858.251 | 8.45312 |
+| Suite2 | medicare1 | elf | 25.39062 | 25.60938 | 2.52062 | 145.271 | 234.305 | 0.00000 |
+| Suite2 | medicare1 | alp | 41.06250 | 41.28125 | 1.55860 | 307.381 | 1339.876 | 15.67188 |
+| Suite2 | medicare1 | fpzip | 39.51562 | 39.73438 | 1.61961 | 155.664 | 110.174 | 14.12500 |
+| Suite2 | medicare1 | zstd | 26.60156 | 27.07031 | 2.40587 | 289.972 | 653.843 | 1.21094 |
+| Suite2 | medicare1 | lz4 | 33.63281 | 33.74219 | 1.90290 | 751.008 | 1467.837 | 8.24219 |
+| Suite2 | medicare1 | shuffle_zstd | 42.77344 | 43.05469 | 1.49626 | 248.288 | 512.801 | 17.38281 |
+| Suite2 | medicare1 | shuffle_lz4 | 51.81250 | 51.92188 | 1.23522 | 567.903 | 572.427 | 26.42188 |
+| Suite2 | medicare1 | delta_shuffle_zstd | 44.36719 | 44.64062 | 1.44251 | 144.172 | 219.483 | 18.97656 |
+| Suite2 | medicare1 | Best-Fixed-Univariate | 25.39062 | 25.60938 | 2.52062 | 145.271 | 234.305 | 0.00000 |
+| Suite2 | medicare1 | M2S-CR | 41.00000 | 41.28125 | 1.55034 | 160.921 | 641.705 | 15.89062 |
+| Suite2 | medicare9 | gorilla | 15.60938 | 15.82812 | 4.10010 | 587.409 | 736.492 | 6.47656 |
+| Suite2 | medicare9 | chimp | 17.55469 | 17.77344 | 3.64575 | 453.800 | 651.141 | 8.42188 |
+| Suite2 | medicare9 | chimp128 | 24.53906 | 24.75781 | 2.60809 | 506.367 | 651.451 | 15.40625 |
+| Suite2 | medicare9 | patas | 24.84375 | 25.06250 | 2.57610 | 773.852 | 1150.562 | 15.71094 |
+| Suite2 | medicare9 | elf | 14.47656 | 14.69531 | 4.42094 | 169.575 | 365.600 | 5.34375 |
+| Suite2 | medicare9 | alp | 10.40625 | 10.62500 | 6.15015 | 326.400 | 1772.392 | 1.27344 |
+| Suite2 | medicare9 | fpzip | 53.64844 | 53.86719 | 1.19295 | 90.303 | 70.624 | 44.51562 |
+| Suite2 | medicare9 | zstd | 13.10938 | 13.29688 | 4.88200 | 285.734 | 555.428 | 3.97656 |
+| Suite2 | medicare9 | lz4 | 25.30469 | 25.41406 | 2.52918 | 776.199 | 1325.781 | 16.17188 |
+| Suite2 | medicare9 | shuffle_zstd | 9.13281 | 9.42188 | 7.00770 | 524.087 | 645.293 | 0.00000 |
+| Suite2 | medicare9 | shuffle_lz4 | 13.07812 | 13.18750 | 4.89367 | 1223.782 | 961.841 | 3.94531 |
+| Suite2 | medicare9 | delta_shuffle_zstd | 12.04688 | 12.33594 | 5.31258 | 250.122 | 404.224 | 2.91406 |
+| Suite2 | medicare9 | Best-Fixed-Univariate | 9.13281 | 9.42188 | 7.00770 | 524.087 | 645.293 | 0.00000 |
+| Suite2 | medicare9 | M2S-CR | 10.34375 | 10.62500 | 6.02353 | 185.798 | 803.925 | 1.49219 |
+| Suite2 | neon_air_pressure | gorilla | 46.03906 | 46.25781 | 1.39012 | 511.808 | 585.268 | 31.17188 |
+| Suite2 | neon_air_pressure | chimp | 40.34375 | 40.56250 | 1.58637 | 533.368 | 612.120 | 25.47656 |
+| Suite2 | neon_air_pressure | chimp128 | 32.43750 | 32.65625 | 1.97303 | 479.176 | 598.524 | 17.57031 |
+| Suite2 | neon_air_pressure | patas | 43.60938 | 43.82812 | 1.46757 | 726.821 | 941.068 | 28.74219 |
+| Suite2 | neon_air_pressure | elf | 14.86719 | 15.08594 | 4.30478 | 266.762 | 412.301 | 0.00000 |
+| Suite2 | neon_air_pressure | alp | 16.40625 | 16.62500 | 3.90095 | 330.096 | 1760.963 | 1.53906 |
+| Suite2 | neon_air_pressure | fpzip | 37.22656 | 37.44531 | 1.71920 | 169.319 | 114.130 | 22.35938 |
+| Suite2 | neon_air_pressure | zstd | 36.78906 | 37.07031 | 1.73965 | 242.023 | 614.047 | 21.92188 |
+| Suite2 | neon_air_pressure | lz4 | 44.36719 | 44.47656 | 1.44251 | 683.692 | 1567.247 | 29.50000 |
+| Suite2 | neon_air_pressure | shuffle_zstd | 41.52344 | 42.04688 | 1.54130 | 450.952 | 840.377 | 26.65625 |
+| Suite2 | neon_air_pressure | shuffle_lz4 | 42.89844 | 43.00781 | 1.49190 | 1280.600 | 1013.611 | 28.03125 |
+| Suite2 | neon_air_pressure | delta_shuffle_zstd | 39.00000 | 38.85938 | 1.64103 | 244.319 | 372.499 | 24.13281 |
+| Suite2 | neon_air_pressure | Best-Fixed-Univariate | 14.86719 | 15.08594 | 4.30478 | 266.762 | 412.301 | 0.00000 |
+| Suite2 | neon_air_pressure | M2S-CR | 32.37500 | 32.65625 | 1.95981 | 230.216 | 449.221 | 17.78906 |
+| Suite2 | neon_bio_temp_c | gorilla | 51.18750 | 51.40625 | 1.25031 | 636.766 | 670.212 | 41.01562 |
+| Suite2 | neon_bio_temp_c | chimp | 47.35156 | 47.57031 | 1.35159 | 555.917 | 541.799 | 37.17969 |
+| Suite2 | neon_bio_temp_c | chimp128 | 16.51562 | 16.73438 | 3.87512 | 604.620 | 731.952 | 6.34375 |
+| Suite2 | neon_bio_temp_c | patas | 21.57031 | 21.78906 | 2.96704 | 812.295 | 983.787 | 11.39844 |
+| Suite2 | neon_bio_temp_c | elf | 11.96094 | 12.17969 | 5.35075 | 203.114 | 271.717 | 1.78906 |
+| Suite2 | neon_bio_temp_c | alp | 10.17188 | 10.39062 | 6.29186 | 368.395 | 1822.470 | 0.00000 |
+| Suite2 | neon_bio_temp_c | fpzip | 44.53906 | 44.75781 | 1.43694 | 160.028 | 96.176 | 34.36719 |
+| Suite2 | neon_bio_temp_c | zstd | 16.32812 | 16.61719 | 3.91962 | 292.019 | 627.211 | 6.15625 |
+| Suite2 | neon_bio_temp_c | lz4 | 27.92188 | 28.03125 | 2.29211 | 718.030 | 1356.292 | 17.75000 |
+| Suite2 | neon_bio_temp_c | shuffle_zstd | 33.34375 | 33.82031 | 1.91940 | 352.162 | 493.791 | 23.17188 |
+| Suite2 | neon_bio_temp_c | shuffle_lz4 | 51.48438 | 51.59375 | 1.24310 | 1187.763 | 988.417 | 41.31250 |
+| Suite2 | neon_bio_temp_c | delta_shuffle_zstd | 33.40625 | 33.81250 | 1.91581 | 173.799 | 303.554 | 23.23438 |
+| Suite2 | neon_bio_temp_c | Best-Fixed-Univariate | 10.17188 | 10.39062 | 6.29186 | 368.395 | 1822.470 | 0.00000 |
+| Suite2 | neon_bio_temp_c | M2S-CR | 10.10938 | 10.39062 | 6.15940 | 180.667 | 717.967 | 0.21875 |
+| Suite2 | neon_dew_point_temp | gorilla | 50.78125 | 51.00000 | 1.26031 | 548.731 | 620.700 | 37.14062 |
+| Suite2 | neon_dew_point_temp | chimp | 48.13281 | 48.35156 | 1.32965 | 601.248 | 657.464 | 34.49219 |
+| Suite2 | neon_dew_point_temp | chimp128 | 30.24219 | 30.46094 | 2.11625 | 419.479 | 520.623 | 16.60156 |
+| Suite2 | neon_dew_point_temp | patas | 37.89844 | 38.11719 | 1.68872 | 746.084 | 880.482 | 24.25781 |
+| Suite2 | neon_dew_point_temp | elf | 14.39844 | 14.61719 | 4.44493 | 197.469 | 276.197 | 0.75781 |
+| Suite2 | neon_dew_point_temp | alp | 13.64062 | 13.85938 | 4.69187 | 340.256 | 1550.928 | 0.00000 |
+| Suite2 | neon_dew_point_temp | fpzip | 45.30469 | 45.52344 | 1.41266 | 132.548 | 63.079 | 31.66406 |
+| Suite2 | neon_dew_point_temp | zstd | 27.61719 | 27.90625 | 2.31740 | 153.953 | 370.210 | 13.97656 |
+| Suite2 | neon_dew_point_temp | lz4 | 36.29688 | 36.40625 | 1.76324 | 505.211 | 1059.493 | 22.65625 |
+| Suite2 | neon_dew_point_temp | shuffle_zstd | 47.11719 | 47.39062 | 1.35832 | 428.654 | 548.547 | 33.47656 |
+| Suite2 | neon_dew_point_temp | shuffle_lz4 | 49.46875 | 49.57812 | 1.29375 | 1256.635 | 924.083 | 35.82812 |
+| Suite2 | neon_dew_point_temp | delta_shuffle_zstd | 48.29688 | 47.78125 | 1.32514 | 223.453 | 350.910 | 34.65625 |
+| Suite2 | neon_dew_point_temp | Best-Fixed-Univariate | 13.64062 | 13.85938 | 4.69187 | 340.256 | 1550.928 | 0.00000 |
+| Suite2 | neon_dew_point_temp | M2S-CR | 13.57812 | 13.85938 | 4.61781 | 167.869 | 530.776 | 0.21875 |
+| Suite2 | neon_pm10_dust | gorilla | 33.45312 | 33.67188 | 1.91312 | 631.855 | 744.051 | 26.58594 |
+| Suite2 | neon_pm10_dust | chimp | 32.50781 | 32.72656 | 1.96876 | 687.768 | 764.750 | 25.64062 |
+| Suite2 | neon_pm10_dust | chimp128 | 12.51562 | 12.73438 | 5.11361 | 807.969 | 902.004 | 5.64844 |
+| Suite2 | neon_pm10_dust | patas | 19.17188 | 19.39062 | 3.33822 | 786.936 | 1185.528 | 12.30469 |
+| Suite2 | neon_pm10_dust | elf | 6.86719 | 7.08594 | 9.31968 | 234.977 | 353.073 | 0.00000 |
+| Suite2 | neon_pm10_dust | alp | 8.17188 | 8.39062 | 7.83174 | 304.196 | 639.301 | 1.30469 |
+| Suite2 | neon_pm10_dust | fpzip | 30.95312 | 31.17188 | 2.06764 | 189.951 | 128.917 | 24.08594 |
+| Suite2 | neon_pm10_dust | zstd | 8.89844 | 9.20312 | 7.19227 | 381.983 | 817.973 | 2.03125 |
+| Suite2 | neon_pm10_dust | lz4 | 18.57812 | 18.68750 | 3.44491 | 814.638 | 1093.433 | 11.71094 |
+| Suite2 | neon_pm10_dust | shuffle_zstd | 31.55469 | 31.83594 | 2.02822 | 238.931 | 468.221 | 24.68750 |
+| Suite2 | neon_pm10_dust | shuffle_lz4 | 44.74219 | 44.85156 | 1.43042 | 434.220 | 635.729 | 37.87500 |
+| Suite2 | neon_pm10_dust | delta_shuffle_zstd | 33.14062 | 33.44531 | 1.93116 | 165.038 | 330.709 | 26.27344 |
+| Suite2 | neon_pm10_dust | Best-Fixed-Univariate | 6.86719 | 7.08594 | 9.31968 | 234.977 | 353.073 | 0.00000 |
+| Suite2 | neon_pm10_dust | M2S-CR | 8.10938 | 8.39062 | 7.62756 | 190.140 | 779.374 | 1.52344 |
+| Suite2 | neon_wind_dir | gorilla | 56.79688 | 57.01562 | 1.12682 | 544.645 | 625.057 | 40.62500 |
+| Suite2 | neon_wind_dir | chimp | 55.19531 | 55.41406 | 1.15952 | 489.747 | 487.445 | 39.02344 |
+| Suite2 | neon_wind_dir | chimp128 | 29.35938 | 29.57812 | 2.17988 | 475.477 | 631.806 | 13.18750 |
+| Suite2 | neon_wind_dir | patas | 29.93750 | 30.15625 | 2.13779 | 711.791 | 920.450 | 13.76562 |
+| Suite2 | neon_wind_dir | elf | 23.53125 | 23.75000 | 2.71979 | 176.872 | 256.674 | 7.35938 |
+| Suite2 | neon_wind_dir | alp | 16.17188 | 16.39062 | 3.95749 | 329.578 | 1599.687 | 0.00000 |
+| Suite2 | neon_wind_dir | fpzip | 54.10156 | 54.32031 | 1.18296 | 120.728 | 78.753 | 37.92969 |
+| Suite2 | neon_wind_dir | zstd | 27.38281 | 27.66406 | 2.33723 | 277.422 | 715.959 | 11.21094 |
+| Suite2 | neon_wind_dir | lz4 | 37.77344 | 37.88281 | 1.69431 | 671.200 | 1451.710 | 21.60156 |
+| Suite2 | neon_wind_dir | shuffle_zstd | 45.34375 | 45.61719 | 1.41144 | 441.999 | 605.156 | 29.17188 |
+| Suite2 | neon_wind_dir | shuffle_lz4 | 56.60938 | 56.71875 | 1.13055 | 1382.383 | 1053.633 | 40.43750 |
+| Suite2 | neon_wind_dir | delta_shuffle_zstd | 47.30469 | 47.42969 | 1.35293 | 239.644 | 344.202 | 31.13281 |
+| Suite2 | neon_wind_dir | Best-Fixed-Univariate | 16.17188 | 16.39062 | 3.95749 | 329.578 | 1599.687 | 0.00000 |
+| Suite2 | neon_wind_dir | M2S-CR | 16.10938 | 16.39062 | 3.90467 | 190.885 | 782.575 | 0.21875 |
+| Suite2 | nyc29 | gorilla | 22.61719 | 22.83594 | 2.82971 | 729.475 | 852.978 | 6.45312 |
+| Suite2 | nyc29 | chimp | 20.57812 | 20.79688 | 3.11010 | 792.033 | 909.919 | 4.41406 |
+| Suite2 | nyc29 | chimp128 | 17.90625 | 18.12500 | 3.57417 | 644.076 | 767.976 | 1.74219 |
+| Suite2 | nyc29 | patas | 26.50781 | 26.72656 | 2.41438 | 737.885 | 1119.278 | 10.34375 |
+| Suite2 | nyc29 | elf | 22.98438 | 23.20312 | 2.78450 | 241.524 | 400.313 | 6.82031 |
+| Suite2 | nyc29 | alp | 42.56250 | 42.78125 | 1.50367 | 325.816 | 1583.301 | 26.39844 |
+| Suite2 | nyc29 | fpzip | 19.53906 | 19.75781 | 3.27549 | 240.185 | 155.591 | 3.37500 |
+| Suite2 | nyc29 | zstd | 16.16406 | 16.44531 | 3.95940 | 387.438 | 752.319 | 0.00000 |
+| Suite2 | nyc29 | lz4 | 21.54688 | 21.65625 | 2.97027 | 1171.793 | 1598.750 | 5.38281 |
+| Suite2 | nyc29 | shuffle_zstd | 28.39062 | 28.67188 | 2.25427 | 322.444 | 693.767 | 12.22656 |
+| Suite2 | nyc29 | shuffle_lz4 | 33.40625 | 33.51562 | 1.91581 | 745.540 | 878.122 | 17.24219 |
+| Suite2 | nyc29 | delta_shuffle_zstd | 27.11719 | 27.46875 | 2.36013 | 201.550 | 374.611 | 10.95312 |
+| Suite2 | nyc29 | Best-Fixed-Univariate | 16.16406 | 16.44531 | 3.95940 | 387.438 | 752.319 | 0.00000 |
+| Suite2 | nyc29 | M2S-CR | 22.92188 | 23.20312 | 2.75825 | 138.357 | 266.363 | 7.03906 |
+| Suite2 | poi_lat | gorilla | 66.09375 | 66.31250 | 0.96832 | 508.472 | 560.827 | 9.85938 |
+| Suite2 | poi_lat | chimp | 57.95312 | 58.17188 | 1.10434 | 477.083 | 551.984 | 1.71875 |
+| Suite2 | poi_lat | chimp128 | 57.57031 | 57.78906 | 1.11168 | 386.106 | 504.371 | 1.33594 |
+| Suite2 | poi_lat | patas | 71.48438 | 71.70312 | 0.89530 | 682.439 | 789.286 | 15.25000 |
+| Suite2 | poi_lat | elf | 62.44531 | 62.66406 | 1.02490 | 152.588 | 232.985 | 6.21094 |
+| Suite2 | poi_lat | alp | 57.71875 | 57.93750 | 1.10883 | 271.240 | 1456.355 | 1.48438 |
+| Suite2 | poi_lat | fpzip | 56.23438 | 56.45312 | 1.13809 | 112.761 | 77.071 | 0.00000 |
+| Suite2 | poi_lat | zstd | 59.45312 | 59.73438 | 1.07648 | 307.427 | 683.578 | 3.21875 |
+| Suite2 | poi_lat | lz4 | 63.60938 | 63.71875 | 1.00614 | 1232.065 | 1737.066 | 7.37500 |
+| Suite2 | poi_lat | shuffle_zstd | 57.63281 | 57.89062 | 1.11048 | 428.542 | 865.322 | 1.39844 |
+| Suite2 | poi_lat | shuffle_lz4 | 58.80469 | 58.91406 | 1.08835 | 1290.079 | 1014.238 | 2.57031 |
+| Suite2 | poi_lat | delta_shuffle_zstd | 59.74219 | 60.05469 | 1.07127 | 229.224 | 472.597 | 3.50781 |
+| Suite2 | poi_lat | Best-Fixed-Univariate | 56.23438 | 56.45312 | 1.13809 | 112.761 | 77.071 | 0.00000 |
+| Suite2 | poi_lat | M2S-CR | 59.45312 | 59.73438 | 1.07141 | 112.999 | 427.357 | 3.50000 |
+| Suite2 | poi_lon | gorilla | 66.09375 | 66.31250 | 0.96832 | 542.445 | 575.039 | 9.12500 |
+| Suite2 | poi_lon | chimp | 63.35938 | 63.57812 | 1.01011 | 541.584 | 560.137 | 6.39062 |
+| Suite2 | poi_lon | chimp128 | 63.25781 | 63.47656 | 1.01173 | 357.886 | 297.469 | 6.28906 |
+| Suite2 | poi_lon | patas | 75.89062 | 76.10938 | 0.84332 | 502.638 | 706.146 | 18.92188 |
+| Suite2 | poi_lon | elf | 68.12500 | 68.34375 | 0.93945 | 121.966 | 220.328 | 11.15625 |
+| Suite2 | poi_lon | alp | 56.96875 | 57.18750 | 1.12342 | 250.528 | 1178.365 | 0.00000 |
+| Suite2 | poi_lon | fpzip | 60.65625 | 60.87500 | 1.05513 | 111.862 | 74.119 | 3.68750 |
+| Suite2 | poi_lon | zstd | 61.29688 | 61.73438 | 1.04410 | 269.164 | 521.186 | 4.32812 |
+| Suite2 | poi_lon | lz4 | 64.17969 | 64.46875 | 0.99720 | 1484.058 | 1682.482 | 7.21094 |
+| Suite2 | poi_lon | shuffle_zstd | 59.32812 | 60.15625 | 1.07875 | 420.555 | 903.297 | 2.35938 |
+| Suite2 | poi_lon | shuffle_lz4 | 61.92188 | 62.03125 | 1.03356 | 1128.219 | 993.451 | 4.95312 |
+| Suite2 | poi_lon | delta_shuffle_zstd | 61.80469 | 62.32812 | 1.03552 | 237.092 | 484.533 | 4.83594 |
+| Suite2 | poi_lon | Best-Fixed-Univariate | 56.96875 | 57.18750 | 1.12342 | 250.528 | 1178.365 | 0.00000 |
+| Suite2 | poi_lon | M2S-CR | 61.45312 | 61.73438 | 1.03670 | 183.834 | 453.198 | 4.76562 |
+| Suite2 | ssd_hdd_benchmarks_f | gorilla | 46.78125 | 47.00000 | 1.36807 | 569.997 | 594.787 | 37.42969 |
+| Suite2 | ssd_hdd_benchmarks_f | chimp | 43.10156 | 43.32031 | 1.48486 | 587.451 | 673.795 | 33.75000 |
+| Suite2 | ssd_hdd_benchmarks_f | chimp128 | 15.48438 | 15.70312 | 4.13320 | 642.964 | 796.965 | 6.13281 |
+| Suite2 | ssd_hdd_benchmarks_f | patas | 20.60156 | 20.82031 | 3.10656 | 691.075 | 1166.785 | 11.25000 |
+| Suite2 | ssd_hdd_benchmarks_f | elf | 16.41406 | 16.63281 | 3.89910 | 242.920 | 356.189 | 7.06250 |
+| Suite2 | ssd_hdd_benchmarks_f | alp | 17.17188 | 17.39062 | 3.72702 | 340.581 | 1605.645 | 7.82031 |
+| Suite2 | ssd_hdd_benchmarks_f | fpzip | 44.39844 | 44.61719 | 1.44149 | 147.769 | 95.842 | 35.04688 |
+| Suite2 | ssd_hdd_benchmarks_f | zstd | 9.35156 | 9.68750 | 6.84378 | 343.711 | 725.984 | 0.00000 |
+| Suite2 | ssd_hdd_benchmarks_f | lz4 | 20.39844 | 20.50781 | 3.13750 | 737.487 | 1129.620 | 11.04688 |
+| Suite2 | ssd_hdd_benchmarks_f | shuffle_zstd | 12.43750 | 12.71875 | 5.14573 | 319.165 | 519.105 | 3.08594 |
+| Suite2 | ssd_hdd_benchmarks_f | shuffle_lz4 | 24.71875 | 24.82812 | 2.58913 | 571.508 | 795.031 | 15.36719 |
+| Suite2 | ssd_hdd_benchmarks_f | delta_shuffle_zstd | 19.27344 | 19.58594 | 3.32063 | 165.656 | 344.970 | 9.92188 |
+| Suite2 | ssd_hdd_benchmarks_f | Best-Fixed-Univariate | 9.35156 | 9.68750 | 6.84378 | 343.711 | 725.984 | 0.00000 |
+| Suite2 | ssd_hdd_benchmarks_f | M2S-CR | 17.10938 | 17.39062 | 3.68014 | 186.483 | 793.184 | 8.03906 |
+| Suite2 | stocks_de | gorilla | 49.03125 | 49.25000 | 1.30529 | 575.604 | 630.396 | 38.46875 |
+| Suite2 | stocks_de | chimp | 46.36719 | 46.58594 | 1.38029 | 592.207 | 624.819 | 35.80469 |
+| Suite2 | stocks_de | chimp128 | 15.25000 | 15.46875 | 4.19672 | 684.263 | 831.337 | 4.68750 |
+| Suite2 | stocks_de | patas | 23.19531 | 23.41406 | 2.75918 | 793.798 | 1145.414 | 12.63281 |
+| Suite2 | stocks_de | elf | 12.97656 | 13.19531 | 4.93197 | 187.537 | 253.772 | 2.41406 |
+| Suite2 | stocks_de | alp | 10.56250 | 10.78125 | 6.05917 | 323.935 | 1529.500 | 0.00000 |
+| Suite2 | stocks_de | fpzip | 43.15625 | 43.37500 | 1.48298 | 141.040 | 99.062 | 32.59375 |
+| Suite2 | stocks_de | zstd | 14.42969 | 14.71094 | 4.43530 | 330.589 | 767.545 | 3.86719 |
+| Suite2 | stocks_de | lz4 | 23.53125 | 23.64062 | 2.71979 | 706.207 | 1150.885 | 12.96875 |
+| Suite2 | stocks_de | shuffle_zstd | 39.03125 | 39.31250 | 1.63971 | 275.269 | 528.346 | 28.46875 |
+| Suite2 | stocks_de | shuffle_lz4 | 46.45312 | 46.56250 | 1.37773 | 800.469 | 789.362 | 35.89062 |
+| Suite2 | stocks_de | delta_shuffle_zstd | 38.40625 | 38.82812 | 1.66640 | 165.375 | 320.388 | 27.84375 |
+| Suite2 | stocks_de | Best-Fixed-Univariate | 10.56250 | 10.78125 | 6.05917 | 323.935 | 1529.500 | 0.00000 |
+| Suite2 | stocks_de | M2S-CR | 10.50000 | 10.78125 | 5.93623 | 166.116 | 731.820 | 0.21875 |
+| Suite2 | stocks_uk | gorilla | 9.25781 | 9.47656 | 6.91308 | 603.062 | 901.508 | 3.95312 |
+| Suite2 | stocks_uk | chimp | 13.77344 | 13.99219 | 4.64663 | 573.951 | 736.227 | 8.46875 |
+| Suite2 | stocks_uk | chimp128 | 20.75000 | 20.96875 | 3.08434 | 594.528 | 699.872 | 15.44531 |
+| Suite2 | stocks_uk | patas | 24.03125 | 24.25000 | 2.66320 | 847.507 | 1407.077 | 18.72656 |
+| Suite2 | stocks_uk | elf | 9.32031 | 9.53906 | 6.86672 | 153.512 | 328.851 | 4.01562 |
+| Suite2 | stocks_uk | alp | 9.17188 | 9.39062 | 6.97785 | 261.249 | 1564.254 | 3.86719 |
+| Suite2 | stocks_uk | fpzip | 44.30469 | 44.52344 | 1.44454 | 144.628 | 81.789 | 39.00000 |
+| Suite2 | stocks_uk | zstd | 7.18750 | 7.46875 | 8.90435 | 350.190 | 619.292 | 1.88281 |
+| Suite2 | stocks_uk | lz4 | 14.96875 | 15.07812 | 4.27557 | 1024.640 | 1354.722 | 9.66406 |
+| Suite2 | stocks_uk | shuffle_zstd | 5.30469 | 5.58594 | 12.06480 | 552.692 | 640.450 | 0.00000 |
+| Suite2 | stocks_uk | shuffle_lz4 | 6.96875 | 7.07812 | 9.18386 | 1183.132 | 954.667 | 1.66406 |
+| Suite2 | stocks_uk | delta_shuffle_zstd | 5.39844 | 5.68750 | 11.85528 | 257.141 | 398.637 | 0.09375 |
+| Suite2 | stocks_uk | Best-Fixed-Univariate | 5.30469 | 5.58594 | 12.06480 | 552.692 | 640.450 | 0.00000 |
+| Suite2 | stocks_uk | M2S-CR | 9.10938 | 9.39062 | 6.81531 | 179.107 | 708.712 | 4.08594 |
+| Suite2 | stocks_usa_c | gorilla | 29.21094 | 29.42969 | 2.19096 | 654.836 | 737.221 | 22.69531 |
+| Suite2 | stocks_usa_c | chimp | 27.10156 | 27.32031 | 2.36149 | 703.841 | 852.002 | 20.58594 |
+| Suite2 | stocks_usa_c | chimp128 | 11.71875 | 11.93750 | 5.46133 | 732.344 | 860.053 | 5.20312 |
+| Suite2 | stocks_usa_c | patas | 19.31250 | 19.53125 | 3.31392 | 798.674 | 1302.592 | 12.79688 |
+| Suite2 | stocks_usa_c | elf | 6.51562 | 6.73438 | 9.82254 | 257.181 | 414.281 | 0.00000 |
+| Suite2 | stocks_usa_c | alp | 7.17188 | 7.39062 | 8.92375 | 330.776 | 1759.829 | 0.65625 |
+| Suite2 | stocks_usa_c | fpzip | 24.90625 | 25.12500 | 2.56964 | 219.248 | 131.952 | 18.39062 |
+| Suite2 | stocks_usa_c | zstd | 7.13281 | 7.41406 | 8.97262 | 431.954 | 868.809 | 0.61719 |
+| Suite2 | stocks_usa_c | lz4 | 14.66406 | 14.77344 | 4.36441 | 818.382 | 1075.065 | 8.14844 |
+| Suite2 | stocks_usa_c | shuffle_zstd | 22.07812 | 22.36719 | 2.89880 | 236.333 | 442.907 | 15.56250 |
+| Suite2 | stocks_usa_c | shuffle_lz4 | 35.62500 | 35.73438 | 1.79649 | 655.255 | 796.267 | 29.10938 |
+| Suite2 | stocks_usa_c | delta_shuffle_zstd | 19.01562 | 19.24219 | 3.36565 | 168.712 | 325.376 | 12.50000 |
+| Suite2 | stocks_usa_c | Best-Fixed-Univariate | 6.51562 | 6.73438 | 9.82254 | 257.181 | 414.281 | 0.00000 |
+| Suite2 | stocks_usa_c | M2S-CR | 7.10938 | 7.39062 | 8.65962 | 191.981 | 774.584 | 0.87500 |

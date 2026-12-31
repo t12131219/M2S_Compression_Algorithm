@@ -72,7 +72,7 @@ Self-Describing Lossless Bitstream (Chunk Header + Channel Payloads)
 1. **路径 A：定标整数域仿射残差（Scaled-Integer Affine Residual，适配 ALP/Camel 类工业十进制数据）**
    - 若主通道 $x$ 与从通道 $y$ 均能以十进制缩放因子 $10^{e_x}, 10^{e_y}$ 无损表示为 64 位整数 $X_t, Y_t$（异常值按 ALP 方式记录少量索引-原值表），则将最小二乘斜率量化为定点数 $\hat{\alpha} \approx p / 2^q$（如 $q=12$），截距取整 $\hat{\beta} \in \mathbb{Z}$：
      $$R_t = Y_t - \left\lfloor \frac{p \cdot X_t}{2^q} \right\rfloor - \hat{\beta}$$
-   - 解码端执行完全相同的整数移位加减 $Y_t = R_t + \lfloor (p \cdot X_t) / 2^q \rfloor + \hat{\beta}$，**0 舍入误差、纯整数运算、无跨平台浮点差异**。
+   - 解码端执行完全相同的整数移位加减 $Y_t = R_t + \lfloor (p \cdot X_t) / 2^q \rfloor + \hat{\beta}$，仿射残差的还原在整数域内完成。十进制定标和逆定标使用 IEEE-754 浮点运算，按位恢复依赖一致的浮点语义与异常值补丁。
 
 2. **路径 B：保序整数模减残差（Order-Preserving Bitwise Modular Residual，通用 IEEE-754 任意浮点兜底）**
    - 定义 IEEE-754 64 位双精度浮点到有序 64 位无符号整数的双射映射 $\phi: \{0,1\}^{64} \to \{0,1\}^{64}$：
@@ -80,7 +80,7 @@ Self-Describing Lossless Bitstream (Chunk Header + Channel Payloads)
    - $\phi$ 对所有有限浮点数严格单调保序，且逆映射 $\phi^{-1}$ 仅需 2 条位指令（可精确还原 `-0.0`、次正规数、Inf、NaN 的原始比特）。
    - 用量化后的线性预测器计算浮点预测值 $\hat{y}_t = \text{fl}(\hat{\alpha} x_t + \hat{\beta})$（要求预测器参数 $\hat{\alpha}, \hat{\beta}$ 按原始 IEEE-754 位模式写入 Chunk Header，确保编解码端计算同一 $\hat{y}_t$），再在模 $2^{64}$ 整数环上计算残差：
      $$R_t = (\phi(\text{bits}(y_t)) - \phi(\text{bits}(\hat{y}_t))) \bmod 2^{64}$$
-   - 解码只需 $\text{bits}(y_t) = \phi^{-1}((\phi(\text{bits}(\hat{y}_t)) + R_t) \bmod 2^{64})$（编译期强制 `-fno-fast-math -ffp-contract=off` 保证严格 IEEE-754 顺序乘加一致）。针对高精度物理场，残差后端支持 **5 种无损打包模式（Modes 0–4：`FOR`、`128-MiniBlock-FOR`、`Delta+MiniBlock-FOR`、`Byte-Shuffle+Zstd`、`2D Spatio-Temporal Delta+Byte-Shuffle+Zstd`）**，在真实 Argonne National Lab `SDRBench` 原生 `float64` 数据上达到 28.6%–82.8% Path B 激活率并保持 **100% 按位无损**。
+   - 解码只需 $\text{bits}(y_t) = \phi^{-1}((\phi(\text{bits}(\hat{y}_t)) + R_t) \bmod 2^{64})$（编译期强制 `-fno-fast-math -ffp-contract=off` 保证严格 IEEE-754 顺序乘加一致）。针对高精度物理场，残差后端支持 **5 种无损打包模式（Modes 0–4：`FOR`、`128-MiniBlock-FOR`、`Delta+MiniBlock-FOR`、`Byte-Shuffle+Zstd`、`2D Spatio-Temporal Delta+Byte-Shuffle+Zstd`）**。真实 Argonne National Lab `SDRBench` 原生 `float64` 的 Path B 激活率和编解码校验结果见 README。
 
 #### (3) 工况漂移检测与自动退化机制（Drift-Aware Hysteresis Fallback）
 边缘设备常发生传感器故障、切换运行工况或突发阶跃导致通道失相关。M2S-Compress 在 Chunk 级执行两层门控：
@@ -93,7 +93,7 @@ Self-Describing Lossless Bitstream (Chunk Header + Channel Payloads)
 
 #### (1) 微批次超轻量特征提取（$O(S)$ Sketch Features）
 在 $S=64$ 的草图上提取 6 维低开销统计特征 $\mathbf{f}_k \in \mathbb{R}^6$：
-1. `decimal_fit_rate`：可被 $10^e (e \in [0, 6])$ 无损还原的样本比例（识别 ALP/Camel 黄金区间）。
+1. `decimal_fit_rate`：可被 $10^e (e \in [0, 15])$ 无损还原的样本比例（识别 ALP/Camel 黄金区间）。
 2. `est_decimal_exp`：最优十进制小数位数 $e^*$（归一化至 $[0,1]$）。
 3. `repeat_rate`：相邻相等比例 $\frac{1}{S-1}\sum \mathbb{I}(x_t = x_{t-1})$（识别 Gorilla/Chimp/RLE 优势区间）。
 4. `xor_leading_zeros`：相邻样本 XOR 平均前导零占比（识别平滑浮点序列，指向 Chimp128/Elf）。
@@ -108,8 +108,8 @@ $$\mathcal{L}(a \mid \mathbf{f}_k, B) = T_{\text{enc}}(a) + \frac{S_{\text{comp}
 - 当 $B$ 很大（如局域网 $100\,\text{Mbps} \approx 12.5\,\text{MB/s}$），编码 CPU 耗时 $T_{\text{enc}}$ 权重上升，路由器自动切换至高吞吐算法（如 MV-Residual + ALP / Chimp128 / Shuffle+LZ4）。
 
 #### (3) 解耦双预测器 + 列级缓存 + 块级 MV Bypass 门控
-- **解耦大小/时延线性预测器（Decoupled Dual-Predictor）**：为每个候选编码器 $a$ 共享 $8\times 8$ 逆协方差阵并分别在线拟合压缩率预测器 $\hat{s}_a(\mathbf{x})$ 与编码时延预测器 $\hat{t}_a(\mathbf{x})$（按 Chunk 粒度遗忘 $\gamma = 0.99$，配合 `ColumnCache` 将原生 C++ 路由耗时降至 `0.223 μs/col`）；带宽跳变时无需遗忘历史压缩率，直接按 $\hat{s}_a(\mathbf{x}) + (B/8)\cdot\hat{t}_a(\mathbf{x})$ 实时重定价（无带宽饱和项）。
-- **块级双代价 `MV Bypass` 门控（E2E 模式）**：在线跟踪包含建图与残差自开销的 `MV-Active` 与 `MV-Bypass` 两种块级真实成本，高带宽宽表场景自动跳过相关性建图与残差编码（在 500–1000 Mbps 的 862 维 `Traffic` 上带来 `2.48×–2.53×` E2E 加速），带宽回落或分布漂移时自动恢复 MV 编码。
+- **解耦大小/时延线性预测器（Decoupled Dual-Predictor）**：为每个候选编码器 $a$ 共享 $8\times 8$ 逆协方差阵并分别在线拟合压缩率预测器 $\hat{s}_a(\mathbf{x})$ 与编码时延预测器 $\hat{t}_a(\mathbf{x})$（按 Chunk 粒度遗忘 $\gamma = 0.99$，配合 `ColumnCache` 减少原生 C++ 路由开销）；带宽跳变时无需遗忘历史压缩率，直接按 $\hat{s}_a(\mathbf{x}) + (B/8)\cdot\hat{t}_a(\mathbf{x})$ 实时重定价（无带宽饱和项）。
+- **块级双代价 `MV Bypass` 门控（E2E 模式）**：在线跟踪包含建图与残差自开销的 `MV-Active` 与 `MV-Bypass` 两种块级真实成本，高带宽宽表场景自动跳过相关性建图与残差编码，带宽回落或分布漂移时自动恢复 MV 编码。
 
 ---
 
@@ -128,7 +128,7 @@ $$\mathcal{L}(a \mid \mathbf{f}_k, B) = T_{\text{enc}}(a) + \frac{S_{\text{comp}
 ### 3.2 对比基线（Baselines）
 - **专用浮点流式压缩（原生 C/C++ 上游实现）**：Gorilla、Chimp、Chimp128、Patas（DuckDB/ALP 官方内核）、Elf（VLDB'23 1:1 C++17 移植）、ALP（cwida/ALP 官方完整实现）、FPZIP（LLNL 官方实现）。
 - **通用压缩及其列式增强**：LZ4、Zstd、Byte-Shuffle + LZ4、Byte-Shuffle + Zstd、Delta + Byte-Shuffle + Zstd。
-- **路由与跨列对照基线（显式标注复现口径）**：`OfflineTree-Balanced-GroupLODO`（家族留出离线决策树）、`Sample-and-Select`（草图试编码）、`AdaEdge-inspired UCB`、`Static-CrossColumn-ALP`（静态首块冻结跨列编码）。
+- **路由与跨列对照基线（显式标注复现口径）**：`OfflineTree-Balanced-GroupLODO`（家族留出离线决策树）、`OfflineTree-Standard-LODO`（数据集留出离线决策树）、`Sample-and-Select`（草图试编码）、`AdaEdge-inspired UCB`、`Static-CrossColumn-ALP`（静态首块冻结跨列编码）。
 - **M2S-Compress 变体（消融对照）**：
   - `M2S-Uni-Router`：关闭多变量参考编码，仅开启分布+网络自适应路由。
   - `M2S-MV-Fixed(ALP / ShuffleZstd)`：开启多变量残差编码，但后端固定单一编码器。
@@ -148,6 +148,18 @@ $$\mathcal{L}(a \mid \mathbf{f}_k, B) = T_{\text{enc}}(a) + \frac{S_{\text{comp}
 
 - **投 VLDB / SIGMOD / ICDE（数据库系统向）**：
   - 强调与列存/TSDB（如 Apache IoTDB、DuckDB、Parquet）的 Chunk/RowGroup 布局融合；
-  - 重点突出 **Bounded-Depth Anchor Forest** 带来的**有界单列解码列数（$\le D+1$，配合 `M2S\x04` $O(1)$ 列偏移目录实现 690× 整列扫描加速与 `Q1–Q7` 算子级优势）**、**1–16 核无 GIL 并发扩展**以及在 **15 个多变量基准 + 36 个单变量 Chimp/Elf/ALP 集合 + 4 个真实 `SDRBench` 双精度数据集** 上的全量压测。
+  - 重点突出 **Bounded-Depth Anchor Forest** 带来的**有界单列解码列数（$\le D+1$，配合 `M2S\x04` $O(1)$ 列偏移目录支持整列选择性扫描与 `Q1–Q7` 算子级评测）**、**1–16 核无 GIL 并发扩展**以及在 **15 个多变量基准 + 36 个单变量 Chimp/Elf/ALP 集合 + 4 个真实 `SDRBench` 双精度数据集** 上的全量压测。
 - **投 IEEE IoT-J / TPDS / TKDE（边缘计算与数据挖掘向）**：
   - 强调真实边缘异构硬件（如 Raspberry Pi / ARM Cortex-A / Jetson CPU）上的能耗（Joules/MB）与实时带宽波动（4G/5G/LoRa trace）下的在线 Bandit 路由收敛性证明（Regret Bound）。
+
+
+## 发布结果
+
+<!-- wave3-results:start -->
+
+15 个数据集的主基准采用 1 次预热和 5 次随机顺序计时。
+M2S-CR 的原生路由耗时为 0.242 μs/实际路由列，汇总编码吞吐为 212.78 MB/s。
+统一 N=1024 时，Electricity 的 1T→16T 编码压缩率变化为 -0.029%。
+Q1–Q7 的无界对照使用 max_depth=0。SCAN、Point、Slice 与 Decode 进行按位校验，SUM 和 FilterSUM 使用 allclose(atol=1e-9, rtol=1e-11, equal_nan=True)。TSC ticks 来自校准后的 __rdtsc()。M2S v5 的 Zone-Map 支持整块裁剪，v4 的过滤聚合可在计算谓词后跳过目标列。完整数据及复现入口见 [README](../README.md)。
+
+<!-- wave3-results:end -->
