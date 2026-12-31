@@ -4,467 +4,551 @@ OfflineTree-Standard-LODO uses up to four chunks per available non-target datase
 
 Host Linux-6.18.54.1-microsoft-standard-WSL2-x86_64-with-glibc2.35, Python 3.12.16, NumPy 2.6.0. Native binary compiler GCC: (Ubuntu 11.4.0-1ubuntu1~22.04.5) 11.4.0. Codec Makefile CXXFLAGS `-O3 -mavx2 -mfma -std=c++17 -fPIC -fno-fast-math -ffp-contract=off -fno-strict-aliasing -fwrapv -pthread`.
 
-One warm-up and five timed repetitions per method and dataset. Method order is shuffled each round with a seeded random generator. IQR is P75 − P25. Size and codec counters use the median-size trial. P95 uses linear interpolation across the five encode samples. Raw trials are published in benchmark_trials.csv. Wins, ties and losses compare compressed bytes against M2S-CR. Encode intervals bootstrap timing trials within each fixed dataset. Pooled throughput uses total bytes / summed dataset median encode times.
+One warm-up and five timed repetitions per method and dataset. Method order is shuffled each round with a seeded random generator. IQR is P75 − P25. Static E2E uses the median of paired encode time and transmission time per trial. Size and codec counters use the median-size trial. P95 uses linear interpolation across the five encode samples. Raw trials are published in benchmark_trials.csv. Wins, ties and losses compare compressed bytes against M2S-CR. Encode intervals bootstrap timing trials within each fixed dataset. Pooled throughput uses total bytes / summed dataset median encode times.
 
 | Method | Path | Macro CR | Pooled CR | Mean bpv | Equal-weight encode MB/s [95% CI] | Pooled encode MB/s [95% CI] | Equal-weight decode MB/s | W/T/L |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| gorilla | Native-C++ | 1.7819 | 1.8660 | 41.9622 | 728.02 [705.64, 741.95] | 713.98 [699.36, 786.66] | 818.38 | 0/0/15 |
-| chimp | Native-C++ | 1.9423 | 1.9351 | 36.3427 | 512.86 [497.65, 522.40] | 520.61 [499.99, 543.74] | 625.39 | 0/0/15 |
-| chimp128 | Native-C++ | 2.3239 | 2.3209 | 30.0422 | 496.37 [480.47, 502.80] | 500.71 [471.80, 509.95] | 630.98 | 0/0/15 |
-| patas | Native-C++ | 2.0199 | 1.9388 | 34.4439 | 820.45 [782.59, 840.32] | 734.36 [709.68, 807.90] | 1231.35 | 0/0/15 |
-| elf | Native-C++ | 3.0331 | 3.1209 | 25.6619 | 183.03 [180.22, 184.61] | 191.21 [188.69, 193.25] | 279.01 | 0/0/15 |
-| alp | Native-C++ | 3.3461 | 3.5051 | 28.2936 | 202.66 [199.14, 204.89] | 186.64 [183.37, 188.33] | 2797.04 | 1/0/14 |
-| fpzip | Native-C++ | 1.5403 | 1.5386 | 43.7595 | 151.53 [150.23, 153.66] | 152.66 [149.92, 157.28] | 99.07 | 0/0/15 |
-| zstd | Native-C++ | 3.5162 | 3.5475 | 21.6764 | 279.22 [274.51, 282.44] | 288.40 [281.35, 296.03] | 807.45 | 5/0/10 |
-| lz4 | Native-C++ | 2.2879 | 2.4521 | 30.9949 | 700.52 [676.53, 711.20] | 656.93 [640.36, 680.93] | 1961.19 | 0/0/15 |
-| shuffle_zstd | Native-C++ | 2.6951 | 2.3142 | 29.1521 | 328.51 [321.38, 332.46] | 342.86 [331.15, 356.44] | 853.80 | 0/0/15 |
-| shuffle_lz4 | Native-C++ | 2.1208 | 2.0385 | 35.4362 | 968.54 [933.84, 1005.20] | 1114.22 [984.67, 1183.75] | 1520.31 | 0/0/15 |
-| delta_shuffle_zstd | Native-C++ | 2.5813 | 2.2445 | 29.8134 | 290.08 [285.08, 296.44] | 314.26 [307.05, 322.42] | 724.25 | 0/0/15 |
-| Static-CrossColumn-ALP | Native-C++ | 3.6922 | 3.7411 | 28.4794 | 223.37 [218.61, 225.37] | 234.30 [228.09, 237.05] | 1294.95 | 4/0/11 |
-| Sample-and-Select | Python-Router | 4.3302 | 5.2206 | 17.2797 | 78.13 [75.90, 79.23] | 98.11 [96.93, 99.21] | 640.98 | 2/0/13 |
-| OfflineTree-Standard-LODO | Python-Router | 4.6959 | 5.3656 | 16.0136 | 147.47 [142.18, 149.23] | 168.28 [164.72, 170.29] | 977.47 | 5/2/8 |
-| AdaEdge-inspired UCB | Python-Router | 3.2760 | 4.1288 | 23.0675 | 159.04 [153.25, 160.65] | 173.46 [169.79, 175.01] | 784.66 | 0/0/15 |
-| AdaEdge-inspired UCB-1Mbps | Python-Router | 3.2632 | 4.1199 | 23.1524 | 154.58 [150.19, 157.37] | 168.97 [166.82, 172.03] | 782.94 | 0/0/15 |
-| AdaEdge-inspired UCB-100Mbps | Python-Router | 3.1991 | 4.0215 | 23.4597 | 172.99 [167.30, 177.21] | 198.49 [185.72, 201.01] | 816.78 | 0/0/15 |
-| M2S-CR | Native-C++ | 4.8144 | 5.8745 | 15.7998 | 213.97 [208.91, 216.80] | 212.78 [209.57, 215.28] | 1119.30 | 0/15/0 |
-| M2S-E2E-1Mbps | Native-C++ | 4.8141 | 5.8733 | 15.8004 | 214.95 [209.65, 216.78] | 211.66 [208.80, 215.76] | 1106.68 | 0/14/1 |
-| M2S-E2E-10Mbps | Native-C++ | 4.8105 | 5.8731 | 15.8110 | 214.84 [212.33, 217.65] | 215.88 [211.91, 219.38] | 1112.67 | 2/9/4 |
-| M2S-E2E-100Mbps | Native-C++ | 4.5274 | 5.3088 | 16.4494 | 272.95 [266.73, 278.50] | 272.70 [267.18, 277.89] | 1171.88 | 4/1/10 |
-| M2S-Uni-Router | Native-C++ | 4.3930 | 5.3376 | 16.8790 | 231.61 [223.77, 236.31] | 219.77 [214.67, 221.24] | 1842.88 | 4/1/10 |
-| M2S-MV-Fixed-ALP | Native-C++ | 3.7577 | 3.7377 | 27.1451 | 188.14 [183.35, 190.66] | 177.48 [174.75, 180.56] | 1773.76 | 2/3/10 |
-| M2S-MV-Fixed-ShuffleZstd | Native-C++ | 3.2686 | 3.7233 | 22.9587 | 240.55 [235.07, 242.42] | 242.94 [238.08, 245.61] | 812.01 | 0/0/15 |
-| M2S-MV-NoFallback | Native-C++ | 4.0728 | 4.3103 | 20.7528 | 225.73 [221.68, 228.88] | 255.99 [250.74, 260.23] | 1025.80 | 3/0/12 |
-| M2S-Full-CR | Native-C++ | 4.8144 | 5.8745 | 15.7998 | 213.97 [208.58, 216.71] | 212.78 [209.21, 215.41] | 1119.30 | 0/15/0 |
+| gorilla | Native-C++ | 1.6090 | 1.4345 | 45.5872 | 632.96 [603.35, 655.17] | 568.60 [521.92, 616.91] | 728.88 | 0/0/18 |
+| chimp | Native-C++ | 1.7551 | 1.5043 | 40.0830 | 474.78 [458.82, 481.32] | 469.12 [440.58, 479.97] | 565.60 | 0/0/18 |
+| chimp128 | Native-C++ | 2.1935 | 2.2774 | 32.7595 | 446.57 [430.64, 456.82] | 430.31 [407.28, 469.46] | 576.35 | 0/0/18 |
+| patas | Native-C++ | 1.8922 | 1.7990 | 38.3008 | 765.77 [729.30, 782.38] | 649.89 [618.81, 700.64] | 1070.05 | 0/0/18 |
+| elf | Native-C++ | 2.9433 | 1.9861 | 26.8820 | 161.99 [157.93, 166.64] | 157.44 [138.98, 164.67] | 246.86 | 0/0/18 |
+| alp | Native-C++ | 3.2572 | 2.0055 | 28.7240 | 188.11 [182.54, 191.22] | 185.36 [172.17, 193.40] | 2320.33 | 1/0/17 |
+| fpzip | Native-C++ | 1.4251 | 1.4654 | 45.7686 | 133.39 [130.55, 136.78] | 131.66 [124.22, 137.60] | 89.40 | 0/0/18 |
+| zstd | Native-C++ | 3.0941 | 2.9801 | 26.0304 | 250.86 [241.95, 255.26] | 256.00 [243.84, 272.49] | 742.58 | 6/0/12 |
+| lz4 | Native-C++ | 2.0312 | 2.1720 | 35.0015 | 705.75 [690.96, 721.75] | 621.43 [581.04, 646.63] | 1770.75 | 0/0/18 |
+| shuffle_zstd | Native-C++ | 2.3793 | 1.6389 | 33.7940 | 300.91 [285.30, 304.64] | 272.87 [253.47, 279.30] | 820.34 | 0/0/18 |
+| shuffle_lz4 | Native-C++ | 1.8920 | 1.4771 | 39.6747 | 844.09 [804.14, 865.56] | 714.33 [648.35, 824.63] | 1391.95 | 0/0/18 |
+| delta_shuffle_zstd | Native-C++ | 2.2799 | 1.6149 | 34.5700 | 261.00 [248.87, 267.61] | 243.55 [236.13, 265.06] | 714.00 | 0/0/18 |
+| Static-CrossColumn-ALP | Native-C++ | 3.6035 | 2.1237 | 28.6744 | 217.50 [210.58, 221.54] | 218.22 [198.73, 230.88] | 1146.48 | 5/0/13 |
+| Sample-and-Select | Python-Router | 4.0409 | 3.7506 | 18.5954 | 70.17 [68.06, 71.60] | 67.27 [65.73, 75.77] | 559.52 | 2/0/16 |
+| OfflineTree-Standard-LODO | Python-Router | 4.3341 | 2.6115 | 18.1210 | 127.06 [122.83, 131.35] | 127.70 [121.09, 136.79] | 972.19 | 7/1/10 |
+| AdaEdge-inspired UCB | Python-Router | 3.0480 | 2.7542 | 24.6620 | 136.72 [131.19, 140.59] | 147.65 [124.48, 149.39] | 687.59 | 0/0/18 |
+| AdaEdge-inspired UCB-1Mbps | Python-Router | 3.0419 | 2.7538 | 24.7220 | 136.54 [130.75, 140.68] | 138.17 [120.21, 150.39] | 682.87 | 0/0/18 |
+| AdaEdge-inspired UCB-100Mbps | Python-Router | 2.9761 | 2.7251 | 25.0943 | 158.17 [149.43, 162.94] | 156.29 [145.29, 166.38] | 734.80 | 0/0/18 |
+| M2S-CR | Native-C++ | 4.4460 | 4.4556 | 17.1056 | 183.38 [177.19, 188.57] | 184.01 [167.90, 191.56] | 940.19 | 0/18/0 |
+| M2S-E2E-1Mbps | Native-C++ | 4.4461 | 4.4557 | 17.1054 | 190.23 [182.19, 193.06] | 191.18 [168.19, 193.96] | 948.27 | 2/16/0 |
+| M2S-E2E-10Mbps | Native-C++ | 4.4438 | 4.4561 | 17.1130 | 190.84 [185.02, 193.49] | 191.28 [175.27, 193.00] | 985.31 | 6/9/3 |
+| M2S-E2E-100Mbps | Native-C++ | 4.2807 | 4.2315 | 17.6289 | 228.53 [218.08, 230.94] | 245.18 [225.56, 262.55] | 1094.96 | 4/1/13 |
+| M2S-Uni-Router | Native-C++ | 4.0300 | 4.2031 | 18.5039 | 196.55 [189.18, 199.79] | 209.61 [202.81, 214.69] | 1455.73 | 4/1/13 |
+| M2S-MV-Fixed-ALP | Native-C++ | 3.6483 | 2.0592 | 27.4286 | 178.68 [173.36, 180.66] | 165.52 [140.03, 170.80] | 1535.79 | 4/2/12 |
+| M2S-MV-Fixed-ShuffleZstd | Native-C++ | 2.9639 | 2.0925 | 25.9464 | 210.39 [202.27, 218.55] | 180.96 [165.90, 196.71] | 756.04 | 0/0/18 |
+| M2S-MV-NoFallback | Native-C++ | 3.9422 | 2.5303 | 21.5304 | 200.60 [193.94, 204.17] | 225.71 [206.57, 229.38] | 898.88 | 6/0/12 |
+| M2S-Full-CR | Native-C++ | 4.4460 | 4.4556 | 17.1056 | 183.38 [177.22, 188.77] | 184.01 [167.92, 191.78] | 940.19 | 0/18/0 |
 
 ## Benchmark
 
 | Dataset | Method | Path | Bytes | CR | bpv | Encode MB/s | Encode IQR | Decode MB/s | Decode IQR | Encode P95 ms |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| ETTh1 | gorilla | Native-C++ | 891046 | 1.095 | 58.458 | 685.25 | 32.37 | 697.11 | 38.21 | 1.735 |
-| ETTh1 | chimp | Native-C++ | 626130 | 1.558 | 41.078 | 418.64 | 8.22 | 557.00 | 24.06 | 2.419 |
-| ETTh1 | chimp128 | Native-C++ | 592535 | 1.646 | 38.874 | 489.10 | 45.57 | 585.23 | 27.50 | 2.358 |
-| ETTh1 | patas | Native-C++ | 604679 | 1.613 | 39.671 | 812.51 | 58.88 | 1141.76 | 76.12 | 1.290 |
-| ETTh1 | elf | Native-C++ | 697807 | 1.398 | 45.780 | 165.61 | 17.41 | 262.32 | 8.50 | 6.222 |
-| ETTh1 | alp | Native-C++ | 861066 | 1.133 | 56.491 | 276.62 | 18.62 | 2771.30 | 111.78 | 3.699 |
-| ETTh1 | fpzip | Native-C++ | 770526 | 1.266 | 50.551 | 126.15 | 3.73 | 86.32 | 1.45 | 8.021 |
-| ETTh1 | zstd | Native-C++ | 294500 | 3.312 | 19.321 | 251.22 | 15.29 | 885.12 | 17.52 | 4.233 |
-| ETTh1 | lz4 | Native-C++ | 496384 | 1.965 | 32.566 | 591.61 | 25.47 | 1925.87 | 56.90 | 2.094 |
-| ETTh1 | shuffle_zstd | Native-C++ | 477788 | 2.042 | 31.346 | 233.13 | 18.76 | 645.30 | 43.85 | 4.547 |
-| ETTh1 | shuffle_lz4 | Native-C++ | 623735 | 1.564 | 40.921 | 768.49 | 25.84 | 1309.92 | 110.80 | 1.383 |
-| ETTh1 | delta_shuffle_zstd | Native-C++ | 510670 | 1.910 | 33.503 | 209.72 | 20.87 | 611.13 | 57.27 | 5.967 |
-| ETTh1 | Static-CrossColumn-ALP | Native-C++ | 861066 | 1.133 | 56.491 | 293.75 | 6.32 | 2764.77 | 297.08 | 3.688 |
-| ETTh1 | Sample-and-Select | Python-Router | 353715 | 2.758 | 23.206 | 54.50 | 2.45 | 775.66 | 36.08 | 18.408 |
-| ETTh1 | OfflineTree-Standard-LODO | Python-Router | 305753 | 3.191 | 20.059 | 148.53 | 13.15 | 892.10 | 59.17 | 7.344 |
-| ETTh1 | AdaEdge-inspired UCB | Python-Router | 552721 | 1.765 | 36.262 | 153.78 | 13.23 | 741.66 | 15.55 | 7.411 |
-| ETTh1 | AdaEdge-inspired UCB-1Mbps | Python-Router | 552998 | 1.764 | 36.280 | 127.58 | 11.72 | 706.64 | 34.89 | 9.017 |
-| ETTh1 | AdaEdge-inspired UCB-100Mbps | Python-Router | 550067 | 1.773 | 36.088 | 148.87 | 23.57 | 725.82 | 51.63 | 7.671 |
-| ETTh1 | M2S-CR | Native-C++ | 296720 | 3.288 | 19.467 | 207.93 | 13.01 | 858.30 | 27.15 | 4.747 |
-| ETTh1 | M2S-E2E-1Mbps | Native-C++ | 296720 | 3.288 | 19.467 | 213.78 | 19.26 | 900.73 | 39.26 | 5.094 |
-| ETTh1 | M2S-E2E-10Mbps | Native-C++ | 296720 | 3.288 | 19.467 | 201.51 | 26.42 | 846.15 | 30.64 | 5.050 |
-| ETTh1 | M2S-E2E-100Mbps | Native-C++ | 296720 | 3.288 | 19.467 | 235.60 | 7.70 | 829.45 | 34.96 | 4.294 |
-| ETTm1 | gorilla | Native-C++ | 1528741 | 1.200 | 53.318 | 704.58 | 26.64 | 742.47 | 49.68 | 2.724 |
-| ETTm1 | chimp | Native-C++ | 1069238 | 1.716 | 37.292 | 414.34 | 33.61 | 543.35 | 16.92 | 4.768 |
-| ETTm1 | chimp128 | Native-C++ | 1019927 | 1.799 | 35.572 | 469.18 | 38.40 | 622.93 | 46.01 | 4.427 |
-| ETTm1 | patas | Native-C++ | 1059928 | 1.731 | 36.967 | 867.14 | 90.54 | 1080.47 | 49.76 | 2.431 |
-| ETTm1 | elf | Native-C++ | 1180770 | 1.554 | 41.182 | 178.67 | 7.94 | 268.38 | 10.51 | 10.786 |
-| ETTm1 | alp | Native-C++ | 1599111 | 1.148 | 55.773 | 300.33 | 18.29 | 2882.87 | 260.57 | 6.356 |
-| ETTm1 | fpzip | Native-C++ | 1345817 | 1.363 | 46.938 | 139.60 | 4.08 | 89.44 | 4.49 | 13.667 |
-| ETTm1 | zstd | Native-C++ | 500223 | 3.668 | 17.446 | 279.30 | 7.82 | 861.35 | 35.12 | 6.721 |
-| ETTm1 | lz4 | Native-C++ | 860836 | 2.132 | 30.024 | 608.58 | 32.61 | 1734.30 | 352.03 | 3.221 |
-| ETTm1 | shuffle_zstd | Native-C++ | 842168 | 2.179 | 29.372 | 243.62 | 26.73 | 652.85 | 34.36 | 8.599 |
-| ETTm1 | shuffle_lz4 | Native-C++ | 1099117 | 1.670 | 38.334 | 753.66 | 51.20 | 1360.96 | 104.19 | 2.656 |
-| ETTm1 | delta_shuffle_zstd | Native-C++ | 869917 | 2.109 | 30.340 | 224.94 | 1.05 | 621.10 | 25.89 | 8.882 |
-| ETTm1 | Static-CrossColumn-ALP | Native-C++ | 1599111 | 1.148 | 55.773 | 308.15 | 17.19 | 2643.66 | 286.28 | 6.480 |
-| ETTm1 | Sample-and-Select | Python-Router | 620932 | 2.955 | 21.656 | 59.14 | 2.70 | 819.96 | 11.00 | 31.945 |
-| ETTm1 | OfflineTree-Standard-LODO | Python-Router | 532825 | 3.444 | 18.583 | 144.83 | 3.82 | 778.85 | 37.78 | 13.214 |
-| ETTm1 | AdaEdge-inspired UCB | Python-Router | 952281 | 1.927 | 33.213 | 142.37 | 5.77 | 705.69 | 20.75 | 13.530 |
-| ETTm1 | AdaEdge-inspired UCB-1Mbps | Python-Router | 962285 | 1.907 | 33.562 | 137.86 | 12.13 | 638.86 | 16.59 | 13.916 |
-| ETTm1 | AdaEdge-inspired UCB-100Mbps | Python-Router | 951924 | 1.928 | 33.200 | 143.69 | 3.81 | 714.15 | 90.77 | 13.001 |
-| ETTm1 | M2S-CR | Native-C++ | 505926 | 3.627 | 17.645 | 215.87 | 14.51 | 883.81 | 62.08 | 8.822 |
-| ETTm1 | M2S-E2E-1Mbps | Native-C++ | 505926 | 3.627 | 17.645 | 218.97 | 4.25 | 826.30 | 17.65 | 8.757 |
-| ETTm1 | M2S-E2E-10Mbps | Native-C++ | 505926 | 3.627 | 17.645 | 207.48 | 7.47 | 904.34 | 45.75 | 9.248 |
-| ETTm1 | M2S-E2E-100Mbps | Native-C++ | 502351 | 3.653 | 17.521 | 229.12 | 8.22 | 893.34 | 24.85 | 8.713 |
-| AppliancesEnergy | gorilla | Native-C++ | 2558419 | 1.728 | 37.040 | 782.60 | 4.97 | 862.54 | 10.11 | 5.784 |
-| AppliancesEnergy | chimp | Native-C++ | 2374376 | 1.862 | 34.375 | 634.03 | 26.78 | 726.32 | 20.10 | 7.240 |
-| AppliancesEnergy | chimp128 | Native-C++ | 1578714 | 2.800 | 22.856 | 547.95 | 6.77 | 710.51 | 28.35 | 8.113 |
-| AppliancesEnergy | patas | Native-C++ | 1940455 | 2.278 | 28.093 | 884.85 | 40.82 | 1313.87 | 49.49 | 5.556 |
-| AppliancesEnergy | elf | Native-C++ | 2228973 | 1.983 | 32.270 | 142.48 | 0.94 | 259.40 | 2.77 | 31.328 |
-| AppliancesEnergy | alp | Native-C++ | 2697811 | 1.639 | 39.058 | 168.17 | 0.52 | 2659.38 | 738.16 | 26.490 |
-| AppliancesEnergy | fpzip | Native-C++ | 2428024 | 1.821 | 35.152 | 174.10 | 2.79 | 114.11 | 3.73 | 25.580 |
-| AppliancesEnergy | zstd | Native-C++ | 1268084 | 3.486 | 18.359 | 266.70 | 4.11 | 845.98 | 12.52 | 17.262 |
-| AppliancesEnergy | lz4 | Native-C++ | 1808973 | 2.444 | 26.189 | 729.42 | 8.83 | 2142.25 | 208.04 | 6.333 |
-| AppliancesEnergy | shuffle_zstd | Native-C++ | 1778082 | 2.486 | 25.742 | 239.14 | 9.56 | 717.15 | 14.98 | 19.410 |
-| AppliancesEnergy | shuffle_lz4 | Native-C++ | 2279575 | 1.939 | 33.003 | 698.95 | 22.75 | 1426.77 | 7.89 | 6.562 |
-| AppliancesEnergy | delta_shuffle_zstd | Native-C++ | 1824554 | 2.423 | 26.415 | 231.85 | 11.96 | 703.80 | 22.49 | 20.159 |
-| AppliancesEnergy | Static-CrossColumn-ALP | Native-C++ | 2875227 | 1.537 | 41.626 | 167.37 | 4.08 | 1300.96 | 28.61 | 29.554 |
-| AppliancesEnergy | Sample-and-Select | Python-Router | 1237969 | 3.571 | 17.923 | 59.38 | 1.00 | 704.50 | 79.57 | 76.112 |
-| AppliancesEnergy | OfflineTree-Standard-LODO | Python-Router | 1335451 | 3.310 | 19.334 | 150.09 | 4.65 | 762.67 | 18.09 | 29.872 |
-| AppliancesEnergy | AdaEdge-inspired UCB | Python-Router | 1814647 | 2.436 | 26.272 | 148.46 | 5.16 | 774.13 | 11.54 | 31.268 |
-| AppliancesEnergy | AdaEdge-inspired UCB-1Mbps | Python-Router | 1830616 | 2.415 | 26.503 | 145.06 | 6.39 | 791.20 | 43.61 | 31.915 |
-| AppliancesEnergy | AdaEdge-inspired UCB-100Mbps | Python-Router | 1809381 | 2.443 | 26.195 | 145.41 | 0.72 | 773.93 | 69.30 | 31.388 |
-| AppliancesEnergy | M2S-CR | Native-C++ | 1420208 | 3.113 | 20.561 | 310.73 | 8.07 | 745.43 | 19.62 | 15.241 |
-| AppliancesEnergy | M2S-E2E-1Mbps | Native-C++ | 1420208 | 3.113 | 20.561 | 310.35 | 7.20 | 724.63 | 33.71 | 14.846 |
-| AppliancesEnergy | M2S-E2E-10Mbps | Native-C++ | 1418962 | 3.115 | 20.543 | 317.04 | 7.65 | 732.20 | 21.17 | 14.272 |
-| AppliancesEnergy | M2S-E2E-100Mbps | Native-C++ | 1436891 | 3.077 | 20.803 | 325.60 | 11.41 | 740.10 | 34.50 | 14.030 |
-| AirQualityUCI | gorilla | Native-C++ | 465492 | 2.091 | 30.614 | 758.33 | 34.01 | 1010.39 | 34.52 | 1.387 |
-| AirQualityUCI | chimp | Native-C++ | 424372 | 2.293 | 27.910 | 493.96 | 36.57 | 675.96 | 25.03 | 2.300 |
-| AirQualityUCI | chimp128 | Native-C++ | 378005 | 2.574 | 24.860 | 517.18 | 11.38 | 625.79 | 147.70 | 2.038 |
-| AirQualityUCI | patas | Native-C++ | 410720 | 2.369 | 27.012 | 673.00 | 157.25 | 1587.22 | 16.36 | 1.827 |
-| AirQualityUCI | elf | Native-C++ | 217550 | 4.473 | 14.308 | 185.41 | 2.86 | 319.50 | 19.98 | 5.510 |
-| AirQualityUCI | alp | Native-C++ | 188303 | 5.168 | 12.384 | 152.30 | 11.22 | 3568.05 | 655.62 | 6.843 |
-| AirQualityUCI | fpzip | Native-C++ | 696808 | 1.397 | 45.827 | 143.62 | 7.85 | 91.45 | 2.71 | 7.018 |
-| AirQualityUCI | zstd | Native-C++ | 242544 | 4.012 | 15.951 | 301.94 | 8.64 | 737.81 | 64.87 | 3.323 |
-| AirQualityUCI | lz4 | Native-C++ | 398634 | 2.441 | 26.217 | 680.60 | 59.22 | 2266.60 | 438.98 | 1.694 |
-| AirQualityUCI | shuffle_zstd | Native-C++ | 235819 | 4.127 | 15.509 | 402.15 | 13.06 | 963.39 | 55.16 | 2.517 |
-| AirQualityUCI | shuffle_lz4 | Native-C++ | 305445 | 3.186 | 20.088 | 1078.67 | 59.89 | 1988.39 | 55.26 | 1.085 |
-| AirQualityUCI | delta_shuffle_zstd | Native-C++ | 257405 | 3.781 | 16.929 | 317.84 | 27.11 | 795.32 | 66.40 | 3.160 |
-| AirQualityUCI | Static-CrossColumn-ALP | Native-C++ | 162449 | 5.990 | 10.684 | 218.27 | 26.12 | 1288.02 | 151.73 | 4.766 |
-| AirQualityUCI | Sample-and-Select | Python-Router | 170150 | 5.719 | 11.190 | 84.01 | 7.12 | 572.51 | 16.97 | 12.607 |
-| AirQualityUCI | OfflineTree-Standard-LODO | Python-Router | 168246 | 5.784 | 11.065 | 134.42 | 14.51 | 1175.06 | 124.80 | 9.252 |
-| AirQualityUCI | AdaEdge-inspired UCB | Python-Router | 212827 | 4.572 | 13.997 | 169.71 | 12.51 | 847.90 | 168.37 | 6.148 |
-| AirQualityUCI | AdaEdge-inspired UCB-1Mbps | Python-Router | 212851 | 4.572 | 13.999 | 157.04 | 18.24 | 846.05 | 79.57 | 6.949 |
-| AirQualityUCI | AdaEdge-inspired UCB-100Mbps | Python-Router | 219292 | 4.438 | 14.422 | 195.59 | 31.10 | 1003.09 | 325.32 | 6.390 |
-| AirQualityUCI | M2S-CR | Native-C++ | 166471 | 5.846 | 10.948 | 203.53 | 15.02 | 1322.64 | 59.56 | 5.175 |
-| AirQualityUCI | M2S-E2E-1Mbps | Native-C++ | 166471 | 5.846 | 10.948 | 196.80 | 5.61 | 1370.33 | 109.10 | 5.326 |
-| AirQualityUCI | M2S-E2E-10Mbps | Native-C++ | 166471 | 5.846 | 10.948 | 193.48 | 2.29 | 1336.07 | 174.22 | 5.282 |
-| AirQualityUCI | M2S-E2E-100Mbps | Native-C++ | 177482 | 5.483 | 11.673 | 227.23 | 10.24 | 1681.60 | 19.89 | 4.318 |
-| BeijingAirQuality | gorilla | Native-C++ | 1284990 | 2.244 | 28.520 | 706.76 | 94.31 | 855.18 | 59.22 | 4.632 |
-| BeijingAirQuality | chimp | Native-C++ | 1115293 | 2.585 | 24.753 | 466.04 | 27.73 | 663.54 | 47.05 | 6.541 |
-| BeijingAirQuality | chimp128 | Native-C++ | 913733 | 3.156 | 20.280 | 515.04 | 10.18 | 705.23 | 21.14 | 5.801 |
-| BeijingAirQuality | patas | Native-C++ | 1039710 | 2.773 | 23.076 | 919.37 | 38.04 | 1458.65 | 85.73 | 3.480 |
-| BeijingAirQuality | elf | Native-C++ | 529654 | 5.444 | 11.755 | 192.84 | 12.81 | 306.83 | 4.10 | 16.276 |
-| BeijingAirQuality | alp | Native-C++ | 474314 | 6.079 | 10.527 | 163.98 | 4.09 | 3122.32 | 34.67 | 18.641 |
-| BeijingAirQuality | fpzip | Native-C++ | 1889026 | 1.526 | 41.926 | 145.76 | 7.68 | 96.48 | 0.79 | 20.411 |
-| BeijingAirQuality | zstd | Native-C++ | 548470 | 5.258 | 12.173 | 338.18 | 9.32 | 712.92 | 43.64 | 8.636 |
-| BeijingAirQuality | lz4 | Native-C++ | 995024 | 2.898 | 22.084 | 735.69 | 28.13 | 2116.30 | 347.19 | 4.387 |
-| BeijingAirQuality | shuffle_zstd | Native-C++ | 502395 | 5.740 | 11.150 | 392.14 | 15.09 | 878.82 | 37.38 | 7.670 |
-| BeijingAirQuality | shuffle_lz4 | Native-C++ | 724329 | 3.981 | 16.076 | 946.94 | 53.15 | 1670.52 | 16.68 | 3.207 |
-| BeijingAirQuality | delta_shuffle_zstd | Native-C++ | 538889 | 5.351 | 11.960 | 347.87 | 16.93 | 756.02 | 47.17 | 9.315 |
-| BeijingAirQuality | Static-CrossColumn-ALP | Native-C++ | 465829 | 6.190 | 10.339 | 180.17 | 6.39 | 1548.92 | 86.00 | 16.232 |
-| BeijingAirQuality | Sample-and-Select | Python-Router | 496297 | 5.810 | 11.015 | 62.93 | 0.61 | 443.37 | 8.10 | 50.017 |
-| BeijingAirQuality | OfflineTree-Standard-LODO | Python-Router | 384437 | 7.501 | 8.532 | 138.90 | 4.97 | 1218.57 | 19.42 | 21.381 |
-| BeijingAirQuality | AdaEdge-inspired UCB | Python-Router | 659010 | 4.376 | 14.626 | 159.29 | 5.12 | 805.34 | 30.29 | 19.246 |
-| BeijingAirQuality | AdaEdge-inspired UCB-1Mbps | Python-Router | 676299 | 4.264 | 15.010 | 157.27 | 5.22 | 795.22 | 53.06 | 18.483 |
-| BeijingAirQuality | AdaEdge-inspired UCB-100Mbps | Python-Router | 691444 | 4.170 | 15.346 | 169.18 | 2.24 | 853.97 | 68.77 | 17.978 |
-| BeijingAirQuality | M2S-CR | Native-C++ | 413500 | 6.974 | 9.177 | 186.95 | 2.99 | 1455.00 | 81.08 | 15.904 |
-| BeijingAirQuality | M2S-E2E-1Mbps | Native-C++ | 413500 | 6.974 | 9.177 | 188.34 | 2.70 | 1423.93 | 181.70 | 15.602 |
-| BeijingAirQuality | M2S-E2E-10Mbps | Native-C++ | 415220 | 6.945 | 9.216 | 190.20 | 1.71 | 1397.76 | 41.87 | 15.335 |
-| BeijingAirQuality | M2S-E2E-100Mbps | Native-C++ | 438800 | 6.572 | 9.739 | 214.50 | 1.71 | 1373.33 | 84.03 | 13.961 |
-| JenaClimate | gorilla | Native-C++ | 3117431 | 1.177 | 54.364 | 662.46 | 48.03 | 750.35 | 6.89 | 5.916 |
-| JenaClimate | chimp | Native-C++ | 2739192 | 1.340 | 47.768 | 485.95 | 61.38 | 580.45 | 69.65 | 8.571 |
-| JenaClimate | chimp128 | Native-C++ | 1268545 | 2.893 | 22.122 | 498.09 | 9.03 | 685.59 | 64.49 | 7.898 |
-| JenaClimate | patas | Native-C++ | 1422937 | 2.579 | 24.814 | 869.20 | 48.08 | 1326.08 | 247.29 | 4.525 |
-| JenaClimate | elf | Native-C++ | 813566 | 4.511 | 14.187 | 180.74 | 5.24 | 252.44 | 2.22 | 21.521 |
-| JenaClimate | alp | Native-C++ | 659456 | 5.565 | 11.500 | 168.12 | 3.38 | 3452.37 | 291.40 | 22.290 |
-| JenaClimate | fpzip | Native-C++ | 2698198 | 1.360 | 47.053 | 137.64 | 4.36 | 91.42 | 0.69 | 27.307 |
-| JenaClimate | zstd | Native-C++ | 1131687 | 3.243 | 19.735 | 253.63 | 5.22 | 819.68 | 21.34 | 14.985 |
-| JenaClimate | lz4 | Native-C++ | 1721980 | 2.131 | 30.029 | 632.24 | 18.35 | 2199.04 | 192.12 | 5.982 |
-| JenaClimate | shuffle_zstd | Native-C++ | 1986619 | 1.847 | 34.644 | 242.59 | 3.75 | 681.18 | 21.10 | 15.727 |
-| JenaClimate | shuffle_lz4 | Native-C++ | 2830035 | 1.297 | 49.352 | 868.21 | 100.97 | 1582.63 | 108.57 | 4.615 |
-| JenaClimate | delta_shuffle_zstd | Native-C++ | 1973155 | 1.860 | 34.409 | 241.50 | 4.47 | 645.34 | 7.59 | 15.630 |
-| JenaClimate | Static-CrossColumn-ALP | Native-C++ | 537273 | 6.831 | 9.369 | 256.83 | 2.86 | 1214.75 | 189.78 | 14.567 |
-| JenaClimate | Sample-and-Select | Python-Router | 552862 | 6.638 | 9.641 | 87.72 | 6.11 | 428.01 | 32.19 | 44.527 |
-| JenaClimate | OfflineTree-Standard-LODO | Python-Router | 495508 | 7.407 | 8.641 | 154.49 | 4.53 | 1234.74 | 62.70 | 24.920 |
-| JenaClimate | AdaEdge-inspired UCB | Python-Router | 776302 | 4.728 | 13.538 | 175.35 | 8.39 | 798.74 | 17.06 | 21.603 |
-| JenaClimate | AdaEdge-inspired UCB-1Mbps | Python-Router | 780401 | 4.703 | 13.609 | 174.00 | 4.97 | 778.89 | 16.12 | 21.892 |
-| JenaClimate | AdaEdge-inspired UCB-100Mbps | Python-Router | 789554 | 4.648 | 13.769 | 194.95 | 11.51 | 796.46 | 98.23 | 19.543 |
-| JenaClimate | M2S-CR | Native-C++ | 495508 | 7.407 | 8.641 | 223.84 | 14.10 | 1258.15 | 124.13 | 17.531 |
-| JenaClimate | M2S-E2E-1Mbps | Native-C++ | 495508 | 7.407 | 8.641 | 224.49 | 8.88 | 1242.30 | 17.49 | 16.773 |
-| JenaClimate | M2S-E2E-10Mbps | Native-C++ | 495508 | 7.407 | 8.641 | 226.61 | 10.50 | 1260.86 | 97.57 | 16.759 |
-| JenaClimate | M2S-E2E-100Mbps | Native-C++ | 519717 | 7.062 | 9.063 | 246.28 | 7.66 | 1383.73 | 39.97 | 15.538 |
-| SyntheticDrift | gorilla | Native-C++ | 1919737 | 1.092 | 58.586 | 715.77 | 22.80 | 747.27 | 35.28 | 3.089 |
-| SyntheticDrift | chimp | Native-C++ | 1749527 | 1.199 | 53.391 | 528.90 | 50.34 | 576.77 | 54.74 | 4.272 |
-| SyntheticDrift | chimp128 | Native-C++ | 1313317 | 1.597 | 40.079 | 468.67 | 18.37 | 624.39 | 16.96 | 4.676 |
-| SyntheticDrift | patas | Native-C++ | 1585811 | 1.322 | 48.395 | 902.06 | 79.19 | 1218.21 | 102.64 | 2.619 |
-| SyntheticDrift | elf | Native-C++ | 1270534 | 1.651 | 38.774 | 154.07 | 2.73 | 236.22 | 10.53 | 14.077 |
-| SyntheticDrift | alp | Native-C++ | 1137112 | 1.844 | 34.702 | 212.01 | 5.39 | 3260.74 | 261.98 | 10.189 |
-| SyntheticDrift | fpzip | Native-C++ | 1667681 | 1.258 | 50.894 | 135.68 | 1.23 | 84.82 | 0.31 | 15.564 |
-| SyntheticDrift | zstd | Native-C++ | 1365958 | 1.535 | 41.686 | 287.31 | 26.73 | 924.34 | 60.31 | 7.748 |
-| SyntheticDrift | lz4 | Native-C++ | 1581119 | 1.326 | 48.252 | 1031.65 | 29.83 | 2771.85 | 124.94 | 2.263 |
-| SyntheticDrift | shuffle_zstd | Native-C++ | 1536517 | 1.365 | 46.891 | 324.32 | 29.10 | 1014.32 | 18.66 | 6.964 |
-| SyntheticDrift | shuffle_lz4 | Native-C++ | 1783575 | 1.176 | 54.430 | 1276.18 | 98.63 | 1997.06 | 145.56 | 1.737 |
-| SyntheticDrift | delta_shuffle_zstd | Native-C++ | 1522260 | 1.378 | 46.456 | 351.57 | 13.46 | 897.98 | 54.24 | 6.456 |
-| SyntheticDrift | Static-CrossColumn-ALP | Native-C++ | 1349889 | 1.554 | 41.195 | 211.82 | 11.95 | 437.01 | 5.54 | 10.732 |
-| SyntheticDrift | Sample-and-Select | Python-Router | 1022001 | 2.052 | 31.189 | 76.00 | 6.27 | 591.35 | 33.76 | 28.984 |
-| SyntheticDrift | OfflineTree-Standard-LODO | Python-Router | 1010696 | 2.075 | 30.844 | 136.94 | 5.19 | 1186.15 | 86.31 | 15.990 |
-| SyntheticDrift | AdaEdge-inspired UCB | Python-Router | 1145341 | 1.831 | 34.953 | 142.55 | 5.29 | 812.24 | 150.94 | 15.427 |
-| SyntheticDrift | AdaEdge-inspired UCB-1Mbps | Python-Router | 1146204 | 1.830 | 34.979 | 134.62 | 6.01 | 853.58 | 29.98 | 15.895 |
-| SyntheticDrift | AdaEdge-inspired UCB-100Mbps | Python-Router | 1261632 | 1.662 | 38.502 | 187.21 | 11.35 | 931.62 | 136.53 | 11.528 |
-| SyntheticDrift | M2S-CR | Native-C++ | 997240 | 2.103 | 30.433 | 182.75 | 4.99 | 1310.08 | 88.72 | 11.652 |
-| SyntheticDrift | M2S-E2E-1Mbps | Native-C++ | 997240 | 2.103 | 30.433 | 179.35 | 8.50 | 1386.94 | 109.19 | 12.276 |
-| SyntheticDrift | M2S-E2E-10Mbps | Native-C++ | 997240 | 2.103 | 30.433 | 183.90 | 2.34 | 1315.82 | 96.97 | 11.841 |
-| SyntheticDrift | M2S-E2E-100Mbps | Native-C++ | 1118719 | 1.875 | 34.141 | 282.19 | 12.17 | 1283.89 | 91.08 | 8.293 |
-| ETTh2 | gorilla | Native-C++ | 699143 | 1.395 | 45.868 | 739.51 | 47.86 | 808.07 | 27.58 | 1.548 |
-| ETTh2 | chimp | Native-C++ | 510983 | 1.909 | 33.524 | 474.13 | 25.22 | 641.91 | 33.99 | 2.733 |
-| ETTh2 | chimp128 | Native-C++ | 503443 | 1.938 | 33.029 | 491.11 | 106.00 | 652.36 | 60.93 | 2.478 |
-| ETTh2 | patas | Native-C++ | 532696 | 1.831 | 34.948 | 839.75 | 59.90 | 1189.25 | 71.04 | 1.502 |
-| ETTh2 | elf | Native-C++ | 576163 | 1.693 | 37.800 | 182.65 | 4.24 | 281.45 | 14.58 | 5.421 |
-| ETTh2 | alp | Native-C++ | 788070 | 1.238 | 51.702 | 276.16 | 7.06 | 2658.93 | 284.86 | 4.211 |
-| ETTh2 | fpzip | Native-C++ | 636788 | 1.532 | 41.777 | 147.76 | 9.09 | 102.57 | 1.50 | 7.023 |
-| ETTh2 | zstd | Native-C++ | 292177 | 3.339 | 19.169 | 268.81 | 6.97 | 803.77 | 80.18 | 3.707 |
-| ETTh2 | lz4 | Native-C++ | 448498 | 2.175 | 29.424 | 613.09 | 48.13 | 1788.83 | 287.16 | 1.796 |
-| ETTh2 | shuffle_zstd | Native-C++ | 410632 | 2.376 | 26.940 | 242.00 | 11.52 | 673.70 | 44.60 | 4.707 |
-| ETTh2 | shuffle_lz4 | Native-C++ | 540210 | 1.806 | 35.441 | 672.78 | 23.42 | 1314.75 | 80.00 | 1.469 |
-| ETTh2 | delta_shuffle_zstd | Native-C++ | 432365 | 2.256 | 28.366 | 202.40 | 17.47 | 622.92 | 44.93 | 5.232 |
-| ETTh2 | Static-CrossColumn-ALP | Native-C++ | 841458 | 1.159 | 55.205 | 185.78 | 12.85 | 811.01 | 81.10 | 5.346 |
-| ETTh2 | Sample-and-Select | Python-Router | 388522 | 2.511 | 25.489 | 57.45 | 0.87 | 714.37 | 19.18 | 20.807 |
-| ETTh2 | OfflineTree-Standard-LODO | Python-Router | 320620 | 3.043 | 21.035 | 120.02 | 20.63 | 712.81 | 84.43 | 9.434 |
-| ETTh2 | AdaEdge-inspired UCB | Python-Router | 498626 | 1.956 | 32.713 | 143.03 | 11.41 | 714.46 | 63.23 | 7.478 |
-| ETTh2 | AdaEdge-inspired UCB-1Mbps | Python-Router | 507786 | 1.921 | 33.314 | 131.31 | 3.04 | 746.01 | 43.59 | 8.332 |
-| ETTh2 | AdaEdge-inspired UCB-100Mbps | Python-Router | 494322 | 1.973 | 32.431 | 125.76 | 23.38 | 680.14 | 63.03 | 9.182 |
-| ETTh2 | M2S-CR | Native-C++ | 309693 | 3.150 | 20.318 | 191.02 | 2.06 | 781.03 | 13.31 | 5.398 |
-| ETTh2 | M2S-E2E-1Mbps | Native-C++ | 309693 | 3.150 | 20.318 | 199.17 | 5.65 | 709.34 | 7.07 | 5.073 |
-| ETTh2 | M2S-E2E-10Mbps | Native-C++ | 309897 | 3.148 | 20.331 | 197.87 | 11.03 | 777.97 | 18.57 | 5.118 |
-| ETTh2 | M2S-E2E-100Mbps | Native-C++ | 302682 | 3.223 | 19.858 | 226.71 | 7.29 | 747.60 | 40.17 | 4.938 |
-| ETTm2 | gorilla | Native-C++ | 1080947 | 1.698 | 37.700 | 780.70 | 28.19 | 890.45 | 61.01 | 2.854 |
-| ETTm2 | chimp | Native-C++ | 795383 | 2.307 | 27.741 | 529.95 | 11.78 | 654.30 | 96.92 | 3.715 |
-| ETTm2 | chimp128 | Native-C++ | 813786 | 2.255 | 28.383 | 544.38 | 42.48 | 736.22 | 39.59 | 3.913 |
-| ETTm2 | patas | Native-C++ | 893707 | 2.053 | 31.170 | 936.15 | 141.25 | 1282.84 | 85.64 | 2.351 |
-| ETTm2 | elf | Native-C++ | 892966 | 2.055 | 31.144 | 209.17 | 6.58 | 310.81 | 16.18 | 9.309 |
-| ETTm2 | alp | Native-C++ | 1416228 | 1.296 | 49.394 | 291.05 | 11.37 | 2777.55 | 65.89 | 6.565 |
-| ETTm2 | fpzip | Native-C++ | 994251 | 1.846 | 34.677 | 181.31 | 3.84 | 111.71 | 5.87 | 10.550 |
-| ETTm2 | zstd | Native-C++ | 449341 | 4.084 | 15.672 | 309.96 | 27.08 | 865.64 | 31.05 | 6.788 |
-| ETTm2 | lz4 | Native-C++ | 713034 | 2.574 | 24.869 | 674.96 | 32.93 | 1851.74 | 88.95 | 2.833 |
-| ETTm2 | shuffle_zstd | Native-C++ | 652636 | 2.812 | 22.762 | 271.35 | 13.63 | 693.92 | 28.58 | 7.054 |
-| ETTm2 | shuffle_lz4 | Native-C++ | 866591 | 2.118 | 30.224 | 709.43 | 95.98 | 1197.81 | 23.52 | 2.965 |
-| ETTm2 | delta_shuffle_zstd | Native-C++ | 662289 | 2.771 | 23.099 | 252.23 | 4.95 | 632.59 | 45.43 | 7.813 |
-| ETTm2 | Static-CrossColumn-ALP | Native-C++ | 1557152 | 1.178 | 54.309 | 176.59 | 6.47 | 690.32 | 18.06 | 10.644 |
-| ETTm2 | Sample-and-Select | Python-Router | 600275 | 3.057 | 20.936 | 64.39 | 2.25 | 797.27 | 18.84 | 29.343 |
-| ETTm2 | OfflineTree-Standard-LODO | Python-Router | 459017 | 3.998 | 16.009 | 139.76 | 10.27 | 852.08 | 29.61 | 15.531 |
-| ETTm2 | AdaEdge-inspired UCB | Python-Router | 790970 | 2.320 | 27.587 | 148.86 | 12.10 | 772.10 | 80.00 | 13.280 |
-| ETTm2 | AdaEdge-inspired UCB-1Mbps | Python-Router | 788655 | 2.327 | 27.506 | 146.20 | 3.49 | 791.18 | 27.62 | 13.387 |
-| ETTm2 | AdaEdge-inspired UCB-100Mbps | Python-Router | 791151 | 2.319 | 27.593 | 154.09 | 22.30 | 813.63 | 156.59 | 14.132 |
-| ETTm2 | M2S-CR | Native-C++ | 504413 | 3.638 | 17.593 | 238.05 | 11.04 | 853.16 | 125.00 | 9.135 |
-| ETTm2 | M2S-E2E-1Mbps | Native-C++ | 504413 | 3.638 | 17.593 | 241.60 | 16.81 | 846.40 | 30.50 | 8.466 |
-| ETTm2 | M2S-E2E-10Mbps | Native-C++ | 504413 | 3.638 | 17.593 | 229.84 | 7.21 | 848.79 | 20.85 | 8.790 |
-| ETTm2 | M2S-E2E-100Mbps | Native-C++ | 494375 | 3.712 | 17.242 | 280.13 | 12.24 | 850.31 | 23.88 | 7.189 |
-| Weather | gorilla | Native-C++ | 4108015 | 1.340 | 47.759 | 762.62 | 13.66 | 822.83 | 11.38 | 7.367 |
-| Weather | chimp | Native-C++ | 3661443 | 1.504 | 42.567 | 539.73 | 47.18 | 628.14 | 22.47 | 11.777 |
-| Weather | chimp128 | Native-C++ | 1846135 | 2.982 | 21.463 | 528.58 | 20.42 | 721.37 | 41.62 | 11.230 |
-| Weather | patas | Native-C++ | 2111095 | 2.608 | 24.543 | 917.63 | 31.39 | 1542.08 | 156.00 | 6.074 |
-| Weather | elf | Native-C++ | 1192241 | 4.617 | 13.861 | 205.09 | 6.11 | 284.49 | 5.89 | 27.634 |
-| Weather | alp | Native-C++ | 1017538 | 5.410 | 11.830 | 168.29 | 4.86 | 3660.29 | 495.18 | 32.990 |
-| Weather | fpzip | Native-C++ | 3555957 | 1.548 | 41.341 | 156.86 | 4.30 | 102.55 | 2.84 | 36.070 |
-| Weather | zstd | Native-C++ | 1571851 | 3.502 | 18.274 | 268.75 | 4.25 | 877.12 | 54.74 | 21.382 |
-| Weather | lz4 | Native-C++ | 2331252 | 2.361 | 27.103 | 722.93 | 9.15 | 2170.44 | 131.69 | 8.001 |
-| Weather | shuffle_zstd | Native-C++ | 2673377 | 2.059 | 31.080 | 268.63 | 7.13 | 747.32 | 15.49 | 20.791 |
-| Weather | shuffle_lz4 | Native-C++ | 3703319 | 1.487 | 43.054 | 992.05 | 132.97 | 1748.01 | 95.24 | 5.891 |
-| Weather | delta_shuffle_zstd | Native-C++ | 2651497 | 2.076 | 30.826 | 264.68 | 17.31 | 687.53 | 59.28 | 22.453 |
-| Weather | Static-CrossColumn-ALP | Native-C++ | 821423 | 6.702 | 9.550 | 241.72 | 3.07 | 1245.91 | 41.50 | 23.677 |
-| Weather | Sample-and-Select | Python-Router | 837130 | 6.576 | 9.732 | 87.16 | 3.44 | 469.30 | 5.18 | 63.654 |
-| Weather | OfflineTree-Standard-LODO | Python-Router | 761446 | 7.230 | 8.852 | 156.25 | 7.64 | 1357.99 | 129.33 | 37.533 |
-| Weather | AdaEdge-inspired UCB | Python-Router | 1176685 | 4.678 | 13.680 | 182.67 | 1.94 | 808.16 | 12.03 | 31.364 |
-| Weather | AdaEdge-inspired UCB-1Mbps | Python-Router | 1177701 | 4.674 | 13.692 | 181.27 | 3.01 | 834.51 | 36.85 | 30.708 |
-| Weather | AdaEdge-inspired UCB-100Mbps | Python-Router | 1230490 | 4.474 | 14.305 | 207.47 | 9.60 | 872.40 | 15.10 | 27.109 |
-| Weather | M2S-CR | Native-C++ | 766683 | 7.180 | 8.913 | 223.43 | 7.15 | 1352.31 | 72.89 | 25.046 |
-| Weather | M2S-E2E-1Mbps | Native-C++ | 766683 | 7.180 | 8.913 | 226.55 | 8.39 | 1272.18 | 147.52 | 24.860 |
-| Weather | M2S-E2E-10Mbps | Native-C++ | 766683 | 7.180 | 8.913 | 229.99 | 0.88 | 1392.96 | 83.52 | 24.311 |
-| Weather | M2S-E2E-100Mbps | Native-C++ | 825980 | 6.665 | 9.603 | 255.02 | 8.54 | 1491.92 | 42.36 | 22.531 |
-| ExchangeRate | gorilla | Native-C++ | 372574 | 1.303 | 49.100 | 722.24 | 35.02 | 808.59 | 76.58 | 1.060 |
-| ExchangeRate | chimp | Native-C++ | 350562 | 1.385 | 46.200 | 529.91 | 37.19 | 604.96 | 24.91 | 1.041 |
-| ExchangeRate | chimp128 | Native-C++ | 315362 | 1.540 | 41.561 | 385.64 | 34.93 | 511.27 | 20.68 | 1.305 |
-| ExchangeRate | patas | Native-C++ | 408305 | 1.189 | 53.809 | 835.02 | 307.80 | 1153.25 | 56.38 | 1.009 |
-| ExchangeRate | elf | Native-C++ | 139710 | 3.476 | 18.412 | 187.86 | 11.62 | 259.81 | 16.60 | 2.783 |
-| ExchangeRate | alp | Native-C++ | 140532 | 3.456 | 18.520 | 146.31 | 4.10 | 2755.02 | 1101.34 | 3.325 |
-| ExchangeRate | fpzip | Native-C++ | 332643 | 1.460 | 43.838 | 146.26 | 0.91 | 90.88 | 11.83 | 3.879 |
-| ExchangeRate | zstd | Native-C++ | 327750 | 1.482 | 43.193 | 143.52 | 17.04 | 716.83 | 67.64 | 3.609 |
-| ExchangeRate | lz4 | Native-C++ | 372822 | 1.303 | 49.133 | 621.53 | 11.10 | 2370.60 | 174.11 | 0.796 |
-| ExchangeRate | shuffle_zstd | Native-C++ | 367598 | 1.321 | 48.445 | 442.99 | 33.96 | 1406.54 | 149.52 | 1.163 |
-| ExchangeRate | shuffle_lz4 | Native-C++ | 376083 | 1.291 | 49.563 | 1167.85 | 27.89 | 1878.36 | 153.37 | 0.449 |
-| ExchangeRate | delta_shuffle_zstd | Native-C++ | 368240 | 1.319 | 48.529 | 255.96 | 50.83 | 833.68 | 145.13 | 2.037 |
-| ExchangeRate | Static-CrossColumn-ALP | Native-C++ | 124272 | 3.908 | 16.377 | 197.19 | 17.89 | 1544.11 | 95.24 | 2.670 |
-| ExchangeRate | Sample-and-Select | Python-Router | 130465 | 3.722 | 17.194 | 54.80 | 2.37 | 308.90 | 18.78 | 9.059 |
-| ExchangeRate | OfflineTree-Standard-LODO | Python-Router | 132265 | 3.672 | 17.431 | 108.29 | 5.73 | 531.98 | 48.92 | 4.878 |
-| ExchangeRate | AdaEdge-inspired UCB | Python-Router | 229002 | 2.121 | 30.179 | 134.57 | 2.46 | 709.90 | 28.63 | 4.844 |
-| ExchangeRate | AdaEdge-inspired UCB-1Mbps | Python-Router | 226329 | 2.146 | 29.827 | 136.55 | 9.83 | 680.94 | 22.65 | 3.819 |
-| ExchangeRate | AdaEdge-inspired UCB-100Mbps | Python-Router | 228813 | 2.122 | 30.155 | 119.60 | 22.77 | 720.79 | 20.33 | 4.885 |
-| ExchangeRate | M2S-CR | Native-C++ | 135157 | 3.593 | 17.812 | 146.49 | 3.44 | 1887.28 | 275.17 | 3.425 |
-| ExchangeRate | M2S-E2E-1Mbps | Native-C++ | 135157 | 3.593 | 17.812 | 149.61 | 13.40 | 1949.02 | 74.80 | 4.048 |
-| ExchangeRate | M2S-E2E-10Mbps | Native-C++ | 136132 | 3.567 | 17.940 | 153.01 | 13.98 | 1751.57 | 146.97 | 3.494 |
-| ExchangeRate | M2S-E2E-100Mbps | Native-C++ | 142593 | 3.406 | 18.792 | 155.07 | 6.80 | 2108.79 | 441.65 | 3.770 |
-| NationalIllness | gorilla | Native-C++ | 26842 | 2.015 | 31.756 | 552.29 | 20.84 | 841.18 | 35.92 | 0.102 |
-| NationalIllness | chimp | Native-C++ | 26818 | 2.017 | 31.728 | 394.09 | 23.12 | 629.22 | 7.37 | 0.162 |
-| NationalIllness | chimp128 | Native-C++ | 30923 | 1.749 | 36.584 | 386.75 | 31.86 | 493.34 | 115.88 | 0.203 |
-| NationalIllness | patas | Native-C++ | 34511 | 1.568 | 40.829 | 655.74 | 49.53 | 1081.96 | 231.91 | 0.087 |
-| NationalIllness | elf | Native-C++ | 22911 | 2.361 | 27.106 | 142.69 | 1.42 | 244.80 | 14.69 | 0.437 |
-| NationalIllness | alp | Native-C++ | 21596 | 2.505 | 25.550 | 153.98 | 4.14 | 2085.67 | 240.27 | 0.377 |
-| NationalIllness | fpzip | Native-C++ | 43927 | 1.231 | 51.969 | 131.87 | 3.64 | 86.80 | 1.32 | 0.422 |
-| NationalIllness | zstd | Native-C++ | 26014 | 2.079 | 30.777 | 181.54 | 10.79 | 694.51 | 25.35 | 0.350 |
-| NationalIllness | lz4 | Native-C++ | 36171 | 1.496 | 42.793 | 566.22 | 101.78 | 1582.49 | 247.93 | 0.194 |
-| NationalIllness | shuffle_zstd | Native-C++ | 24429 | 2.214 | 28.902 | 371.66 | 24.64 | 1004.31 | 80.04 | 0.160 |
-| NationalIllness | shuffle_lz4 | Native-C++ | 25473 | 2.124 | 30.137 | 911.84 | 110.76 | 1581.20 | 271.36 | 0.105 |
-| NationalIllness | delta_shuffle_zstd | Native-C++ | 24375 | 2.219 | 28.838 | 314.58 | 6.77 | 757.19 | 23.13 | 0.175 |
-| NationalIllness | Static-CrossColumn-ALP | Native-C++ | 20528 | 2.635 | 24.286 | 171.53 | 17.70 | 1233.32 | 98.81 | 0.395 |
-| NationalIllness | Sample-and-Select | Python-Router | 22369 | 2.418 | 26.464 | 87.06 | 22.82 | 791.62 | 44.18 | 0.928 |
-| NationalIllness | OfflineTree-Standard-LODO | Python-Router | 22240 | 2.432 | 26.312 | 114.39 | 44.58 | 1023.75 | 260.07 | 0.741 |
-| NationalIllness | AdaEdge-inspired UCB | Python-Router | 23695 | 2.283 | 28.033 | 109.75 | 55.36 | 845.37 | 103.06 | 0.813 |
-| NationalIllness | AdaEdge-inspired UCB-1Mbps | Python-Router | 23695 | 2.283 | 28.033 | 123.09 | 8.60 | 840.16 | 237.49 | 0.843 |
-| NationalIllness | AdaEdge-inspired UCB-100Mbps | Python-Router | 23435 | 2.308 | 27.726 | 157.91 | 1.66 | 665.47 | 7.71 | 0.404 |
-| NationalIllness | M2S-CR | Native-C++ | 22240 | 2.432 | 26.312 | 162.08 | 10.53 | 1032.21 | 65.09 | 0.552 |
-| NationalIllness | M2S-E2E-1Mbps | Native-C++ | 22240 | 2.432 | 26.312 | 155.85 | 18.54 | 1015.66 | 197.71 | 0.539 |
-| NationalIllness | M2S-E2E-10Mbps | Native-C++ | 22240 | 2.432 | 26.312 | 155.82 | 1.88 | 996.85 | 26.10 | 0.355 |
-| NationalIllness | M2S-E2E-100Mbps | Native-C++ | 21690 | 2.494 | 25.661 | 223.43 | 8.92 | 1047.97 | 3.51 | 0.279 |
-| Electricity | gorilla | Native-C++ | 6897479 | 4.575 | 13.989 | 739.64 | 11.21 | 840.48 | 37.07 | 43.110 |
-| Electricity | chimp | Native-C++ | 8964177 | 3.520 | 18.181 | 434.57 | 10.89 | 609.13 | 20.61 | 76.172 |
-| Electricity | chimp128 | Native-C++ | 12406982 | 2.543 | 25.163 | 496.20 | 30.42 | 560.47 | 27.18 | 67.106 |
-| Electricity | patas | Native-C++ | 12641511 | 2.496 | 25.639 | 771.59 | 10.31 | 1069.14 | 38.00 | 43.489 |
-| Electricity | elf | Native-C++ | 7561136 | 4.173 | 15.335 | 173.24 | 1.84 | 302.67 | 8.54 | 186.182 |
-| Electricity | alp | Native-C++ | 5281286 | 5.975 | 10.711 | 181.66 | 0.35 | 1730.17 | 26.30 | 174.458 |
-| Electricity | fpzip | Native-C++ | 24853986 | 1.270 | 50.408 | 131.89 | 3.96 | 85.73 | 4.27 | 250.788 |
-| Electricity | zstd | Native-C++ | 7498048 | 4.209 | 15.207 | 308.60 | 10.87 | 548.81 | 57.34 | 108.059 |
-| Electricity | lz4 | Native-C++ | 13384815 | 2.358 | 27.147 | 627.66 | 24.69 | 1340.09 | 3.98 | 53.671 |
-| Electricity | shuffle_zstd | Native-C++ | 5671835 | 5.564 | 11.503 | 477.17 | 6.62 | 763.84 | 25.57 | 68.659 |
-| Electricity | shuffle_lz4 | Native-C++ | 7602621 | 4.151 | 15.419 | 1284.25 | 114.49 | 1255.24 | 68.83 | 27.157 |
-| Electricity | delta_shuffle_zstd | Native-C++ | 6265523 | 5.036 | 12.708 | 420.92 | 20.47 | 659.77 | 19.52 | 78.566 |
-| Electricity | Static-CrossColumn-ALP | Native-C++ | 4993472 | 6.319 | 10.128 | 276.52 | 8.52 | 954.18 | 55.32 | 117.920 |
-| Electricity | Sample-and-Select | Python-Router | 5569565 | 5.666 | 11.296 | 100.12 | 1.36 | 770.65 | 25.07 | 326.757 |
-| Electricity | OfflineTree-Standard-LODO | Python-Router | 5062570 | 6.233 | 10.268 | 161.59 | 1.98 | 887.89 | 15.09 | 199.617 |
-| Electricity | AdaEdge-inspired UCB | Python-Router | 6238740 | 5.058 | 12.653 | 165.35 | 0.65 | 757.38 | 20.62 | 194.268 |
-| Electricity | AdaEdge-inspired UCB-1Mbps | Python-Router | 6239325 | 5.058 | 12.654 | 162.87 | 3.31 | 751.04 | 34.33 | 200.133 |
-| Electricity | AdaEdge-inspired UCB-100Mbps | Python-Router | 6314944 | 4.997 | 12.808 | 198.63 | 4.29 | 779.04 | 20.38 | 162.258 |
-| Electricity | M2S-CR | Native-C++ | 5016550 | 6.290 | 10.174 | 184.90 | 1.46 | 1070.24 | 56.51 | 177.319 |
-| Electricity | M2S-E2E-1Mbps | Native-C++ | 5016550 | 6.290 | 10.174 | 181.50 | 6.85 | 1015.82 | 19.02 | 178.200 |
-| Electricity | M2S-E2E-10Mbps | Native-C++ | 5015483 | 6.292 | 10.172 | 185.49 | 2.05 | 1039.46 | 54.06 | 177.487 |
-| Electricity | M2S-E2E-100Mbps | Native-C++ | 5086224 | 6.204 | 10.316 | 220.41 | 12.33 | 1181.38 | 65.70 | 147.935 |
-| Traffic | gorilla | Native-C++ | 25810216 | 1.094 | 58.481 | 494.08 | 170.40 | 623.60 | 28.77 | 59.737 |
-| Traffic | chimp | Native-C++ | 24580603 | 1.149 | 55.695 | 421.68 | 87.63 | 486.39 | 10.50 | 72.905 |
-| Traffic | chimp128 | Native-C++ | 19176218 | 1.473 | 43.450 | 371.16 | 54.42 | 477.88 | 22.71 | 88.364 |
-| Traffic | patas | Native-C++ | 23830443 | 1.185 | 53.995 | 524.55 | 179.89 | 859.48 | 51.67 | 57.419 |
-| Traffic | elf | Native-C++ | 7981535 | 3.539 | 18.085 | 166.72 | 7.12 | 234.19 | 7.10 | 174.572 |
-| Traffic | alp | Native-C++ | 5634666 | 5.013 | 12.767 | 173.07 | 3.86 | 2807.04 | 169.94 | 165.796 |
-| Traffic | fpzip | Native-C++ | 23307827 | 1.212 | 52.811 | 123.94 | 9.33 | 84.30 | 0.53 | 237.510 |
-| Traffic | zstd | Native-C++ | 13016091 | 2.170 | 29.492 | 189.75 | 13.74 | 653.21 | 36.59 | 154.022 |
-| Traffic | lz4 | Native-C++ | 15954766 | 1.770 | 36.150 | 435.96 | 7.47 | 1467.73 | 179.16 | 65.816 |
-| Traffic | shuffle_zstd | Native-C++ | 23011447 | 1.227 | 52.139 | 231.54 | 32.91 | 1079.38 | 78.00 | 130.392 |
-| Traffic | shuffle_lz4 | Native-C++ | 23270958 | 1.214 | 52.727 | 1039.49 | 134.87 | 1239.33 | 74.36 | 38.401 |
-| Traffic | delta_shuffle_zstd | Native-C++ | 23730953 | 1.190 | 53.770 | 210.51 | 10.61 | 855.10 | 13.34 | 139.843 |
-| Traffic | Static-CrossColumn-ALP | Native-C++ | 4627847 | 6.103 | 10.486 | 266.25 | 17.67 | 683.99 | 0.78 | 113.457 |
-| Traffic | Sample-and-Select | Python-Router | 4933182 | 5.726 | 11.178 | 106.45 | 3.74 | 482.69 | 47.86 | 273.398 |
-| Traffic | OfflineTree-Standard-LODO | Python-Router | 5624873 | 5.022 | 12.745 | 140.99 | 7.48 | 779.71 | 163.29 | 211.996 |
-| Traffic | AdaEdge-inspired UCB | Python-Router | 5804578 | 4.866 | 13.152 | 139.11 | 5.10 | 603.26 | 12.02 | 212.714 |
-| Traffic | AdaEdge-inspired UCB-1Mbps | Python-Router | 5803454 | 4.867 | 13.150 | 132.59 | 5.56 | 638.98 | 88.72 | 214.384 |
-| Traffic | AdaEdge-inspired UCB-100Mbps | Python-Router | 6273230 | 4.503 | 14.214 | 176.52 | 7.14 | 852.86 | 146.40 | 166.729 |
-| Traffic | M2S-CR | Native-C++ | 4559245 | 6.195 | 10.330 | 161.07 | 4.91 | 752.71 | 27.20 | 180.306 |
-| Traffic | M2S-E2E-1Mbps | Native-C++ | 4563239 | 6.190 | 10.339 | 159.17 | 6.05 | 720.95 | 87.66 | 178.748 |
-| Traffic | M2S-E2E-10Mbps | Native-C++ | 4563239 | 6.190 | 10.339 | 164.09 | 7.36 | 835.73 | 111.36 | 174.433 |
-| Traffic | M2S-E2E-100Mbps | Native-C++ | 5137353 | 5.498 | 11.640 | 200.75 | 7.08 | 1058.49 | 229.96 | 144.211 |
-| ElectricityLD | gorilla | Native-C++ | 11309431 | 2.680 | 23.880 | 1113.52 | 11.21 | 975.19 | 11.85 | 28.486 |
-| ElectricityLD | chimp | Native-C++ | 10863779 | 2.790 | 22.939 | 927.02 | 19.80 | 803.46 | 27.65 | 35.879 |
-| ElectricityLD | chimp128 | Native-C++ | 7746941 | 3.913 | 16.358 | 736.59 | 18.90 | 752.06 | 14.24 | 41.675 |
-| ElectricityLD | patas | Native-C++ | 11222539 | 2.701 | 23.696 | 898.18 | 29.29 | 1165.97 | 13.13 | 35.855 |
-| ElectricityLD | elf | Native-C++ | 11806449 | 2.567 | 24.929 | 278.28 | 6.38 | 361.78 | 8.06 | 110.363 |
-| ElectricityLD | alp | Native-C++ | 11127182 | 2.724 | 23.495 | 207.87 | 3.44 | 1763.85 | 129.11 | 154.703 |
-| ElectricityLD | fpzip | Native-C++ | 10054835 | 3.015 | 21.231 | 250.46 | 6.42 | 167.44 | 1.61 | 123.776 |
-| ElectricityLD | zstd | Native-C++ | 4116305 | 7.363 | 8.692 | 539.16 | 9.39 | 1164.64 | 28.25 | 57.905 |
-| ElectricityLD | lz4 | Native-C++ | 6129950 | 4.945 | 12.943 | 1235.61 | 81.10 | 1689.66 | 847.55 | 26.890 |
-| ElectricityLD | shuffle_zstd | Native-C++ | 9877187 | 3.069 | 20.856 | 545.21 | 36.93 | 885.05 | 33.47 | 60.119 |
-| ElectricityLD | shuffle_lz4 | Native-C++ | 10785162 | 2.810 | 22.773 | 1359.38 | 310.91 | 1253.70 | 423.63 | 24.382 |
-| ElectricityLD | delta_shuffle_zstd | Native-C++ | 9971241 | 3.040 | 21.054 | 504.69 | 20.62 | 784.23 | 29.70 | 64.421 |
-| ElectricityLD | Static-CrossColumn-ALP | Native-C++ | 10122428 | 2.994 | 21.373 | 198.64 | 7.65 | 1063.35 | 77.83 | 158.585 |
-| ElectricityLD | Sample-and-Select | Python-Router | 5250102 | 5.773 | 11.086 | 130.85 | 1.14 | 944.51 | 44.53 | 234.047 |
-| ElectricityLD | OfflineTree-Standard-LODO | Python-Router | 4970014 | 6.099 | 10.494 | 262.58 | 8.71 | 1267.67 | 51.49 | 120.565 |
-| ElectricityLD | AdaEdge-inspired UCB | Python-Router | 7177160 | 4.223 | 15.154 | 270.73 | 21.94 | 1073.64 | 343.41 | 118.662 |
-| ElectricityLD | AdaEdge-inspired UCB-1Mbps | Python-Router | 7183999 | 4.219 | 15.169 | 271.36 | 10.43 | 1050.82 | 103.91 | 116.666 |
-| ElectricityLD | AdaEdge-inspired UCB-100Mbps | Python-Router | 7171412 | 4.227 | 15.142 | 270.00 | 23.85 | 1068.32 | 72.49 | 143.959 |
-| ElectricityLD | M2S-CR | Native-C++ | 4106666 | 7.381 | 8.671 | 370.94 | 24.88 | 1227.08 | 103.67 | 83.896 |
-| ElectricityLD | M2S-E2E-1Mbps | Native-C++ | 4106666 | 7.381 | 8.671 | 378.78 | 13.51 | 1195.64 | 77.08 | 83.387 |
-| ElectricityLD | M2S-E2E-10Mbps | Native-C++ | 4106666 | 7.381 | 8.671 | 386.33 | 10.70 | 1253.56 | 69.63 | 81.259 |
-| ElectricityLD | M2S-E2E-100Mbps | Native-C++ | 5315465 | 5.702 | 11.224 | 772.21 | 62.59 | 906.31 | 78.97 | 42.362 |
+| ETTh1 | gorilla | Native-C++ | 891046 | 1.095 | 58.458 | 719.33 | 24.94 | 740.53 | 22.28 | 2.131 |
+| ETTh1 | chimp | Native-C++ | 626130 | 1.558 | 41.078 | 417.07 | 17.90 | 523.00 | 31.07 | 3.557 |
+| ETTh1 | chimp128 | Native-C++ | 592535 | 1.646 | 38.874 | 469.81 | 7.83 | 594.35 | 1.52 | 2.118 |
+| ETTh1 | patas | Native-C++ | 604679 | 1.613 | 39.671 | 700.61 | 220.66 | 1134.83 | 25.01 | 2.105 |
+| ETTh1 | elf | Native-C++ | 697807 | 1.398 | 45.780 | 167.16 | 4.41 | 211.58 | 29.64 | 6.059 |
+| ETTh1 | alp | Native-C++ | 861066 | 1.133 | 56.491 | 287.57 | 24.92 | 2835.87 | 165.37 | 3.633 |
+| ETTh1 | fpzip | Native-C++ | 770526 | 1.266 | 50.551 | 125.44 | 3.64 | 80.80 | 2.07 | 9.713 |
+| ETTh1 | zstd | Native-C++ | 294500 | 3.312 | 19.321 | 254.75 | 12.69 | 818.61 | 102.06 | 4.195 |
+| ETTh1 | lz4 | Native-C++ | 496384 | 1.965 | 32.566 | 591.88 | 29.50 | 1920.20 | 160.02 | 1.755 |
+| ETTh1 | shuffle_zstd | Native-C++ | 477788 | 2.042 | 31.346 | 204.33 | 32.39 | 673.84 | 11.42 | 5.325 |
+| ETTh1 | shuffle_lz4 | Native-C++ | 623735 | 1.564 | 40.921 | 713.13 | 7.76 | 1284.07 | 98.25 | 1.673 |
+| ETTh1 | delta_shuffle_zstd | Native-C++ | 510670 | 1.910 | 33.503 | 222.58 | 2.48 | 634.71 | 20.58 | 4.606 |
+| ETTh1 | Static-CrossColumn-ALP | Native-C++ | 861066 | 1.133 | 56.491 | 294.72 | 4.81 | 2760.23 | 48.51 | 3.399 |
+| ETTh1 | Sample-and-Select | Python-Router | 353715 | 2.758 | 23.206 | 60.68 | 0.93 | 798.30 | 37.50 | 16.477 |
+| ETTh1 | OfflineTree-Standard-LODO | Python-Router | 330254 | 2.954 | 21.667 | 138.70 | 20.04 | 827.53 | 42.33 | 7.360 |
+| ETTh1 | AdaEdge-inspired UCB | Python-Router | 552721 | 1.765 | 36.262 | 141.37 | 6.82 | 692.12 | 79.54 | 7.233 |
+| ETTh1 | AdaEdge-inspired UCB-1Mbps | Python-Router | 552998 | 1.764 | 36.280 | 153.21 | 4.55 | 689.02 | 68.01 | 7.284 |
+| ETTh1 | AdaEdge-inspired UCB-100Mbps | Python-Router | 550896 | 1.771 | 36.142 | 155.51 | 10.28 | 747.79 | 53.17 | 6.848 |
+| ETTh1 | M2S-CR | Native-C++ | 296720 | 3.288 | 19.467 | 169.10 | 3.50 | 615.43 | 105.13 | 6.485 |
+| ETTh1 | M2S-E2E-1Mbps | Native-C++ | 296720 | 3.288 | 19.467 | 218.19 | 11.96 | 883.55 | 22.64 | 4.702 |
+| ETTh1 | M2S-E2E-10Mbps | Native-C++ | 296720 | 3.288 | 19.467 | 215.44 | 5.35 | 869.13 | 7.15 | 4.568 |
+| ETTh1 | M2S-E2E-100Mbps | Native-C++ | 296720 | 3.288 | 19.467 | 234.45 | 12.20 | 866.44 | 46.76 | 4.820 |
+| ETTm1 | gorilla | Native-C++ | 3313762 | 1.178 | 54.351 | 687.19 | 31.95 | 725.39 | 9.98 | 6.593 |
+| ETTm1 | chimp | Native-C++ | 2302222 | 1.695 | 37.760 | 395.40 | 58.29 | 553.39 | 20.06 | 11.312 |
+| ETTm1 | chimp128 | Native-C++ | 2191248 | 1.781 | 35.940 | 472.51 | 52.93 | 600.57 | 8.46 | 10.681 |
+| ETTm1 | patas | Native-C++ | 2273113 | 1.717 | 37.282 | 789.89 | 67.65 | 1041.92 | 78.69 | 5.243 |
+| ETTm1 | elf | Native-C++ | 2541824 | 1.535 | 41.690 | 174.06 | 6.60 | 262.55 | 4.88 | 23.617 |
+| ETTm1 | alp | Native-C++ | 3426320 | 1.139 | 56.197 | 286.65 | 20.22 | 2524.22 | 353.52 | 14.961 |
+| ETTm1 | fpzip | Native-C++ | 2892271 | 1.349 | 47.438 | 127.50 | 7.70 | 86.17 | 6.75 | 31.327 |
+| ETTm1 | zstd | Native-C++ | 1088460 | 3.585 | 17.852 | 268.83 | 31.87 | 853.21 | 31.54 | 16.889 |
+| ETTm1 | lz4 | Native-C++ | 1861243 | 2.096 | 30.527 | 613.01 | 23.12 | 1721.99 | 170.21 | 6.605 |
+| ETTm1 | shuffle_zstd | Native-C++ | 1812142 | 2.153 | 29.722 | 242.05 | 11.27 | 659.91 | 53.43 | 18.408 |
+| ETTm1 | shuffle_lz4 | Native-C++ | 2358203 | 1.655 | 38.678 | 688.71 | 52.60 | 1168.78 | 91.80 | 6.141 |
+| ETTm1 | delta_shuffle_zstd | Native-C++ | 1875857 | 2.080 | 30.767 | 210.48 | 7.96 | 625.51 | 3.66 | 19.882 |
+| ETTm1 | Static-CrossColumn-ALP | Native-C++ | 3426320 | 1.139 | 56.197 | 274.45 | 32.34 | 2224.36 | 75.79 | 15.670 |
+| ETTm1 | Sample-and-Select | Python-Router | 1326621 | 2.941 | 21.759 | 55.51 | 3.35 | 780.00 | 11.16 | 75.747 |
+| ETTm1 | OfflineTree-Standard-LODO | Python-Router | 1142172 | 3.416 | 18.733 | 151.20 | 18.09 | 724.85 | 74.91 | 29.649 |
+| ETTm1 | AdaEdge-inspired UCB | Python-Router | 2053597 | 1.900 | 33.682 | 136.54 | 7.58 | 681.94 | 35.50 | 33.320 |
+| ETTm1 | AdaEdge-inspired UCB-1Mbps | Python-Router | 2069728 | 1.885 | 33.947 | 142.76 | 5.83 | 632.27 | 44.62 | 28.321 |
+| ETTm1 | AdaEdge-inspired UCB-100Mbps | Python-Router | 2056734 | 1.897 | 33.734 | 136.72 | 16.18 | 711.40 | 45.86 | 29.344 |
+| ETTm1 | M2S-CR | Native-C++ | 1095981 | 3.560 | 17.976 | 217.97 | 8.63 | 828.59 | 22.96 | 18.339 |
+| ETTm1 | M2S-E2E-1Mbps | Native-C++ | 1095981 | 3.560 | 17.976 | 201.80 | 16.34 | 841.06 | 23.81 | 21.426 |
+| ETTm1 | M2S-E2E-10Mbps | Native-C++ | 1095981 | 3.560 | 17.976 | 207.50 | 17.28 | 790.19 | 65.38 | 22.906 |
+| ETTm1 | M2S-E2E-100Mbps | Native-C++ | 1090588 | 3.578 | 17.887 | 243.50 | 2.27 | 864.68 | 32.40 | 17.072 |
+| AppliancesEnergy | gorilla | Native-C++ | 2558419 | 1.728 | 37.040 | 730.96 | 34.66 | 865.89 | 59.39 | 8.726 |
+| AppliancesEnergy | chimp | Native-C++ | 2374376 | 1.862 | 34.375 | 615.85 | 20.72 | 700.50 | 6.12 | 7.311 |
+| AppliancesEnergy | chimp128 | Native-C++ | 1578714 | 2.800 | 22.856 | 454.00 | 39.68 | 673.41 | 135.16 | 10.604 |
+| AppliancesEnergy | patas | Native-C++ | 1940455 | 2.278 | 28.093 | 844.89 | 13.36 | 1284.92 | 27.97 | 5.583 |
+| AppliancesEnergy | elf | Native-C++ | 2228973 | 1.983 | 32.270 | 139.97 | 4.30 | 241.87 | 7.28 | 34.772 |
+| AppliancesEnergy | alp | Native-C++ | 2697811 | 1.639 | 39.058 | 160.77 | 10.73 | 2724.58 | 551.39 | 31.292 |
+| AppliancesEnergy | fpzip | Native-C++ | 2428024 | 1.821 | 35.152 | 156.90 | 30.83 | 106.23 | 1.45 | 32.819 |
+| AppliancesEnergy | zstd | Native-C++ | 1268084 | 3.486 | 18.359 | 251.35 | 4.30 | 841.51 | 159.39 | 19.095 |
+| AppliancesEnergy | lz4 | Native-C++ | 1808973 | 2.444 | 26.189 | 670.18 | 37.53 | 2118.25 | 95.20 | 6.931 |
+| AppliancesEnergy | shuffle_zstd | Native-C++ | 1778082 | 2.486 | 25.742 | 231.80 | 21.14 | 562.27 | 107.26 | 21.321 |
+| AppliancesEnergy | shuffle_lz4 | Native-C++ | 2279575 | 1.939 | 33.003 | 615.59 | 49.21 | 1380.88 | 261.25 | 9.611 |
+| AppliancesEnergy | delta_shuffle_zstd | Native-C++ | 1824554 | 2.423 | 26.415 | 218.75 | 9.25 | 659.59 | 124.08 | 22.696 |
+| AppliancesEnergy | Static-CrossColumn-ALP | Native-C++ | 2875227 | 1.537 | 41.626 | 162.23 | 9.65 | 1270.87 | 134.56 | 27.928 |
+| AppliancesEnergy | Sample-and-Select | Python-Router | 1237969 | 3.571 | 17.923 | 57.87 | 2.64 | 749.23 | 23.99 | 80.875 |
+| AppliancesEnergy | OfflineTree-Standard-LODO | Python-Router | 1164773 | 3.795 | 16.863 | 164.05 | 6.74 | 856.23 | 66.31 | 34.796 |
+| AppliancesEnergy | AdaEdge-inspired UCB | Python-Router | 1801243 | 2.454 | 26.078 | 142.86 | 6.18 | 733.47 | 54.71 | 39.921 |
+| AppliancesEnergy | AdaEdge-inspired UCB-1Mbps | Python-Router | 1835724 | 2.408 | 26.577 | 139.21 | 3.84 | 745.63 | 19.16 | 36.313 |
+| AppliancesEnergy | AdaEdge-inspired UCB-100Mbps | Python-Router | 1803442 | 2.451 | 26.109 | 148.39 | 3.25 | 786.81 | 27.43 | 33.032 |
+| AppliancesEnergy | M2S-CR | Native-C++ | 1420208 | 3.113 | 20.561 | 298.01 | 6.16 | 735.80 | 8.75 | 15.730 |
+| AppliancesEnergy | M2S-E2E-1Mbps | Native-C++ | 1420208 | 3.113 | 20.561 | 306.48 | 11.85 | 671.11 | 62.00 | 17.131 |
+| AppliancesEnergy | M2S-E2E-10Mbps | Native-C++ | 1418962 | 3.115 | 20.543 | 299.37 | 23.72 | 744.41 | 33.47 | 15.833 |
+| AppliancesEnergy | M2S-E2E-100Mbps | Native-C++ | 1435570 | 3.079 | 20.784 | 322.61 | 9.71 | 751.03 | 9.73 | 14.170 |
+| AirQualityUCI | gorilla | Native-C++ | 465492 | 2.091 | 30.614 | 639.57 | 119.43 | 907.49 | 94.55 | 1.590 |
+| AirQualityUCI | chimp | Native-C++ | 424372 | 2.293 | 27.910 | 473.93 | 14.26 | 637.22 | 47.03 | 2.724 |
+| AirQualityUCI | chimp128 | Native-C++ | 378005 | 2.574 | 24.860 | 535.44 | 23.13 | 632.59 | 82.63 | 1.958 |
+| AirQualityUCI | patas | Native-C++ | 410720 | 2.369 | 27.012 | 809.03 | 74.25 | 1453.78 | 139.41 | 1.328 |
+| AirQualityUCI | elf | Native-C++ | 217550 | 4.473 | 14.308 | 164.47 | 30.52 | 306.62 | 9.98 | 7.291 |
+| AirQualityUCI | alp | Native-C++ | 188303 | 5.168 | 12.384 | 146.46 | 21.44 | 2777.56 | 230.25 | 7.515 |
+| AirQualityUCI | fpzip | Native-C++ | 696808 | 1.397 | 45.827 | 138.53 | 12.68 | 90.66 | 6.42 | 7.465 |
+| AirQualityUCI | zstd | Native-C++ | 242544 | 4.012 | 15.951 | 283.18 | 55.77 | 728.83 | 58.33 | 4.106 |
+| AirQualityUCI | lz4 | Native-C++ | 398634 | 2.441 | 26.217 | 662.53 | 11.17 | 2056.07 | 190.76 | 1.518 |
+| AirQualityUCI | shuffle_zstd | Native-C++ | 235819 | 4.127 | 15.509 | 373.98 | 55.32 | 943.58 | 43.57 | 3.031 |
+| AirQualityUCI | shuffle_lz4 | Native-C++ | 305445 | 3.186 | 20.088 | 1008.71 | 20.89 | 1915.23 | 102.60 | 1.127 |
+| AirQualityUCI | delta_shuffle_zstd | Native-C++ | 257405 | 3.781 | 16.929 | 312.98 | 19.10 | 797.41 | 13.13 | 3.371 |
+| AirQualityUCI | Static-CrossColumn-ALP | Native-C++ | 162449 | 5.990 | 10.684 | 223.21 | 30.94 | 1192.66 | 181.11 | 6.193 |
+| AirQualityUCI | Sample-and-Select | Python-Router | 170150 | 5.719 | 11.190 | 76.39 | 13.00 | 556.82 | 24.96 | 15.202 |
+| AirQualityUCI | OfflineTree-Standard-LODO | Python-Router | 166618 | 5.840 | 10.958 | 119.21 | 35.11 | 1116.31 | 378.29 | 9.562 |
+| AirQualityUCI | AdaEdge-inspired UCB | Python-Router | 212827 | 4.572 | 13.997 | 147.78 | 13.73 | 761.59 | 80.15 | 9.825 |
+| AirQualityUCI | AdaEdge-inspired UCB-1Mbps | Python-Router | 212851 | 4.572 | 13.999 | 135.56 | 39.76 | 816.78 | 53.38 | 9.756 |
+| AirQualityUCI | AdaEdge-inspired UCB-100Mbps | Python-Router | 220326 | 4.417 | 14.490 | 167.48 | 22.55 | 881.41 | 162.86 | 6.612 |
+| AirQualityUCI | M2S-CR | Native-C++ | 166471 | 5.846 | 10.948 | 155.14 | 61.16 | 771.88 | 580.93 | 8.029 |
+| AirQualityUCI | M2S-E2E-1Mbps | Native-C++ | 166471 | 5.846 | 10.948 | 170.80 | 22.15 | 1221.77 | 84.31 | 6.242 |
+| AirQualityUCI | M2S-E2E-10Mbps | Native-C++ | 166471 | 5.846 | 10.948 | 180.76 | 34.62 | 1242.18 | 281.61 | 6.965 |
+| AirQualityUCI | M2S-E2E-100Mbps | Native-C++ | 177482 | 5.483 | 11.673 | 226.42 | 6.13 | 1516.04 | 20.85 | 4.495 |
+| BeijingAirQuality | gorilla | Native-C++ | 1372572 | 2.248 | 28.469 | 663.50 | 114.30 | 809.68 | 62.30 | 6.224 |
+| BeijingAirQuality | chimp | Native-C++ | 1194016 | 2.584 | 24.765 | 500.51 | 34.10 | 577.07 | 181.94 | 8.020 |
+| BeijingAirQuality | chimp128 | Native-C++ | 980125 | 3.148 | 20.329 | 443.25 | 81.68 | 616.27 | 156.50 | 8.117 |
+| BeijingAirQuality | patas | Native-C++ | 1114220 | 2.769 | 23.110 | 790.07 | 154.53 | 1146.78 | 188.73 | 4.613 |
+| BeijingAirQuality | elf | Native-C++ | 568839 | 5.424 | 11.798 | 157.58 | 17.71 | 258.45 | 23.65 | 19.760 |
+| BeijingAirQuality | alp | Native-C++ | 512958 | 6.015 | 10.639 | 140.81 | 4.91 | 2619.47 | 583.00 | 23.598 |
+| BeijingAirQuality | fpzip | Native-C++ | 2027445 | 1.522 | 42.052 | 128.42 | 12.09 | 87.17 | 6.11 | 26.921 |
+| BeijingAirQuality | zstd | Native-C++ | 588487 | 5.243 | 12.206 | 298.10 | 23.72 | 578.27 | 183.39 | 12.078 |
+| BeijingAirQuality | lz4 | Native-C++ | 1067588 | 2.890 | 22.143 | 670.89 | 63.15 | 1586.95 | 298.19 | 4.873 |
+| BeijingAirQuality | shuffle_zstd | Native-C++ | 538599 | 5.729 | 11.171 | 370.55 | 114.03 | 829.00 | 288.19 | 14.621 |
+| BeijingAirQuality | shuffle_lz4 | Native-C++ | 774825 | 3.982 | 16.071 | 859.66 | 246.94 | 1472.54 | 434.91 | 4.692 |
+| BeijingAirQuality | delta_shuffle_zstd | Native-C++ | 577792 | 5.340 | 11.984 | 290.45 | 42.65 | 759.71 | 184.21 | 18.575 |
+| BeijingAirQuality | Static-CrossColumn-ALP | Native-C++ | 500647 | 6.163 | 10.384 | 167.07 | 33.37 | 1102.90 | 752.82 | 22.390 |
+| BeijingAirQuality | Sample-and-Select | Python-Router | 530139 | 5.820 | 10.996 | 58.32 | 6.11 | 354.47 | 102.74 | 58.248 |
+| BeijingAirQuality | OfflineTree-Standard-LODO | Python-Router | 417383 | 7.393 | 8.657 | 118.00 | 17.60 | 1187.87 | 299.68 | 32.567 |
+| BeijingAirQuality | AdaEdge-inspired UCB | Python-Router | 705965 | 4.371 | 14.643 | 113.11 | 34.68 | 645.75 | 217.48 | 29.632 |
+| BeijingAirQuality | AdaEdge-inspired UCB-1Mbps | Python-Router | 715225 | 4.314 | 14.835 | 119.99 | 50.54 | 724.39 | 231.70 | 30.095 |
+| BeijingAirQuality | AdaEdge-inspired UCB-100Mbps | Python-Router | 734882 | 4.199 | 15.242 | 138.93 | 42.99 | 757.05 | 190.16 | 29.723 |
+| BeijingAirQuality | M2S-CR | Native-C++ | 446347 | 6.913 | 9.258 | 193.05 | 35.85 | 1339.22 | 298.63 | 20.789 |
+| BeijingAirQuality | M2S-E2E-1Mbps | Native-C++ | 446347 | 6.913 | 9.258 | 172.20 | 44.32 | 931.05 | 122.94 | 22.409 |
+| BeijingAirQuality | M2S-E2E-10Mbps | Native-C++ | 448067 | 6.887 | 9.293 | 184.51 | 24.46 | 1324.00 | 57.97 | 19.162 |
+| BeijingAirQuality | M2S-E2E-100Mbps | Native-C++ | 465895 | 6.623 | 9.663 | 192.31 | 40.04 | 1296.61 | 46.92 | 19.163 |
+| JenaClimate | gorilla | Native-C++ | 40110492 | 1.174 | 54.501 | 508.87 | 103.37 | 644.54 | 28.58 | 103.434 |
+| JenaClimate | chimp | Native-C++ | 35831453 | 1.315 | 48.686 | 363.38 | 82.05 | 479.37 | 88.43 | 147.455 |
+| JenaClimate | chimp128 | Native-C++ | 16235037 | 2.901 | 22.060 | 433.28 | 58.63 | 561.35 | 100.70 | 127.451 |
+| JenaClimate | patas | Native-C++ | 18264469 | 2.579 | 24.817 | 768.75 | 10.22 | 958.31 | 144.69 | 61.631 |
+| JenaClimate | elf | Native-C++ | 10557042 | 4.462 | 14.345 | 163.89 | 2.52 | 233.63 | 7.94 | 305.734 |
+| JenaClimate | alp | Native-C++ | 8473980 | 5.558 | 11.514 | 156.58 | 4.22 | 1798.86 | 281.29 | 317.950 |
+| JenaClimate | fpzip | Native-C++ | 34657239 | 1.359 | 47.091 | 119.67 | 6.01 | 83.96 | 6.66 | 416.788 |
+| JenaClimate | zstd | Native-C++ | 14684718 | 3.208 | 19.953 | 203.33 | 11.40 | 595.64 | 156.76 | 237.197 |
+| JenaClimate | lz4 | Native-C++ | 22310279 | 2.111 | 30.314 | 544.70 | 32.55 | 1299.82 | 86.58 | 90.598 |
+| JenaClimate | shuffle_zstd | Native-C++ | 26229553 | 1.796 | 35.640 | 216.75 | 5.65 | 450.77 | 80.10 | 222.484 |
+| JenaClimate | shuffle_lz4 | Native-C++ | 37014978 | 1.273 | 50.295 | 637.62 | 82.59 | 1279.46 | 149.36 | 77.741 |
+| JenaClimate | delta_shuffle_zstd | Native-C++ | 25832037 | 1.823 | 35.100 | 216.24 | 20.59 | 534.04 | 26.39 | 229.780 |
+| JenaClimate | Static-CrossColumn-ALP | Native-C++ | 6854262 | 6.872 | 9.313 | 226.10 | 11.76 | 905.87 | 128.42 | 225.112 |
+| JenaClimate | Sample-and-Select | Python-Router | 7128158 | 6.608 | 9.685 | 76.89 | 9.85 | 399.93 | 47.65 | 685.824 |
+| JenaClimate | OfflineTree-Standard-LODO | Python-Router | 6348092 | 7.420 | 8.626 | 121.14 | 22.37 | 782.33 | 352.38 | 419.521 |
+| JenaClimate | AdaEdge-inspired UCB | Python-Router | 9985787 | 4.717 | 13.568 | 152.67 | 14.95 | 535.53 | 89.49 | 368.863 |
+| JenaClimate | AdaEdge-inspired UCB-1Mbps | Python-Router | 9961143 | 4.729 | 13.535 | 157.43 | 28.99 | 587.28 | 98.20 | 391.323 |
+| JenaClimate | AdaEdge-inspired UCB-100Mbps | Python-Router | 10106486 | 4.661 | 13.732 | 176.48 | 47.50 | 623.80 | 151.26 | 344.146 |
+| JenaClimate | M2S-CR | Native-C++ | 6348114 | 7.420 | 8.626 | 203.41 | 16.75 | 838.04 | 111.01 | 270.676 |
+| JenaClimate | M2S-E2E-1Mbps | Native-C++ | 6348114 | 7.420 | 8.626 | 202.75 | 6.61 | 1008.62 | 178.90 | 254.482 |
+| JenaClimate | M2S-E2E-10Mbps | Native-C++ | 6348114 | 7.420 | 8.626 | 213.52 | 10.80 | 867.78 | 231.64 | 236.910 |
+| JenaClimate | M2S-E2E-100Mbps | Native-C++ | 6565516 | 7.174 | 8.921 | 208.12 | 11.99 | 969.12 | 140.40 | 231.972 |
+| SyntheticDrift | gorilla | Native-C++ | 1919737 | 1.092 | 58.586 | 623.62 | 88.47 | 701.16 | 39.05 | 4.831 |
+| SyntheticDrift | chimp | Native-C++ | 1749527 | 1.199 | 53.391 | 533.94 | 89.77 | 536.03 | 126.50 | 5.068 |
+| SyntheticDrift | chimp128 | Native-C++ | 1313317 | 1.597 | 40.079 | 451.14 | 65.79 | 607.84 | 14.29 | 5.417 |
+| SyntheticDrift | patas | Native-C++ | 1585811 | 1.322 | 48.395 | 817.60 | 134.84 | 1148.50 | 202.92 | 3.605 |
+| SyntheticDrift | elf | Native-C++ | 1270534 | 1.651 | 38.774 | 113.80 | 35.75 | 224.88 | 46.47 | 19.247 |
+| SyntheticDrift | alp | Native-C++ | 1137112 | 1.844 | 34.702 | 188.38 | 25.77 | 2744.57 | 881.79 | 12.360 |
+| SyntheticDrift | fpzip | Native-C++ | 1667681 | 1.258 | 50.894 | 133.11 | 18.40 | 84.96 | 7.74 | 19.802 |
+| SyntheticDrift | zstd | Native-C++ | 1365958 | 1.535 | 41.686 | 271.81 | 38.04 | 835.63 | 171.15 | 14.370 |
+| SyntheticDrift | lz4 | Native-C++ | 1581119 | 1.326 | 48.252 | 773.82 | 51.69 | 2264.23 | 408.16 | 2.861 |
+| SyntheticDrift | shuffle_zstd | Native-C++ | 1536517 | 1.365 | 46.891 | 335.01 | 66.44 | 920.23 | 94.18 | 9.032 |
+| SyntheticDrift | shuffle_lz4 | Native-C++ | 1783575 | 1.176 | 54.430 | 979.51 | 363.88 | 1820.92 | 301.33 | 3.041 |
+| SyntheticDrift | delta_shuffle_zstd | Native-C++ | 1522260 | 1.378 | 46.456 | 324.55 | 58.02 | 816.09 | 89.97 | 8.488 |
+| SyntheticDrift | Static-CrossColumn-ALP | Native-C++ | 1349889 | 1.554 | 41.195 | 190.38 | 52.07 | 412.02 | 146.83 | 14.414 |
+| SyntheticDrift | Sample-and-Select | Python-Router | 1022001 | 2.052 | 31.189 | 62.73 | 9.51 | 482.47 | 195.03 | 37.391 |
+| SyntheticDrift | OfflineTree-Standard-LODO | Python-Router | 993841 | 2.110 | 30.330 | 140.89 | 3.06 | 1344.49 | 385.93 | 17.435 |
+| SyntheticDrift | AdaEdge-inspired UCB | Python-Router | 1145527 | 1.831 | 34.959 | 125.72 | 27.12 | 684.95 | 258.38 | 19.157 |
+| SyntheticDrift | AdaEdge-inspired UCB-1Mbps | Python-Router | 1145920 | 1.830 | 34.971 | 100.38 | 3.29 | 615.31 | 285.78 | 21.949 |
+| SyntheticDrift | AdaEdge-inspired UCB-100Mbps | Python-Router | 1261858 | 1.662 | 38.509 | 192.63 | 56.74 | 871.94 | 23.26 | 21.122 |
+| SyntheticDrift | M2S-CR | Native-C++ | 997240 | 2.103 | 30.433 | 129.30 | 53.89 | 1281.06 | 139.73 | 16.769 |
+| SyntheticDrift | M2S-E2E-1Mbps | Native-C++ | 997240 | 2.103 | 30.433 | 175.84 | 57.12 | 1016.40 | 519.20 | 17.929 |
+| SyntheticDrift | M2S-E2E-10Mbps | Native-C++ | 997240 | 2.103 | 30.433 | 160.72 | 13.24 | 1273.63 | 412.47 | 16.356 |
+| SyntheticDrift | M2S-E2E-100Mbps | Native-C++ | 1120402 | 1.872 | 34.192 | 266.21 | 55.84 | 1224.44 | 80.62 | 10.162 |
+| ETTh2 | gorilla | Native-C++ | 699143 | 1.395 | 45.868 | 440.34 | 91.20 | 462.86 | 351.77 | 2.584 |
+| ETTh2 | chimp | Native-C++ | 510983 | 1.909 | 33.524 | 451.76 | 32.73 | 601.05 | 23.69 | 2.505 |
+| ETTh2 | chimp128 | Native-C++ | 503443 | 1.938 | 33.029 | 484.14 | 167.35 | 609.96 | 209.74 | 3.285 |
+| ETTh2 | patas | Native-C++ | 532696 | 1.831 | 34.948 | 850.58 | 244.10 | 1037.53 | 212.28 | 1.726 |
+| ETTh2 | elf | Native-C++ | 576163 | 1.693 | 37.800 | 144.38 | 34.63 | 250.70 | 85.55 | 7.472 |
+| ETTh2 | alp | Native-C++ | 788070 | 1.238 | 51.702 | 275.62 | 17.99 | 2409.15 | 69.06 | 4.056 |
+| ETTh2 | fpzip | Native-C++ | 636788 | 1.532 | 41.777 | 120.79 | 29.76 | 92.93 | 17.86 | 9.200 |
+| ETTh2 | zstd | Native-C++ | 292177 | 3.339 | 19.169 | 254.17 | 23.34 | 761.18 | 77.37 | 5.178 |
+| ETTh2 | lz4 | Native-C++ | 448498 | 2.175 | 29.424 | 576.91 | 45.58 | 1803.08 | 234.03 | 1.764 |
+| ETTh2 | shuffle_zstd | Native-C++ | 410632 | 2.376 | 26.940 | 223.93 | 59.77 | 624.25 | 183.00 | 6.292 |
+| ETTh2 | shuffle_lz4 | Native-C++ | 540210 | 1.806 | 35.441 | 532.20 | 55.57 | 1129.64 | 142.29 | 1.865 |
+| ETTh2 | delta_shuffle_zstd | Native-C++ | 432365 | 2.256 | 28.366 | 199.74 | 26.30 | 594.17 | 31.73 | 6.120 |
+| ETTh2 | Static-CrossColumn-ALP | Native-C++ | 841458 | 1.159 | 55.205 | 159.62 | 30.19 | 853.99 | 234.88 | 6.339 |
+| ETTh2 | Sample-and-Select | Python-Router | 388522 | 2.511 | 25.489 | 54.93 | 9.43 | 718.86 | 147.76 | 22.794 |
+| ETTh2 | OfflineTree-Standard-LODO | Python-Router | 323139 | 3.019 | 21.200 | 98.42 | 41.83 | 682.91 | 11.02 | 11.185 |
+| ETTh2 | AdaEdge-inspired UCB | Python-Router | 498626 | 1.956 | 32.713 | 130.63 | 6.37 | 632.73 | 59.92 | 8.788 |
+| ETTh2 | AdaEdge-inspired UCB-1Mbps | Python-Router | 507786 | 1.921 | 33.314 | 110.11 | 22.23 | 482.00 | 141.53 | 9.801 |
+| ETTh2 | AdaEdge-inspired UCB-100Mbps | Python-Router | 498563 | 1.957 | 32.709 | 132.96 | 4.16 | 705.80 | 262.67 | 10.560 |
+| ETTh2 | M2S-CR | Native-C++ | 309693 | 3.150 | 20.318 | 192.21 | 25.30 | 746.36 | 246.89 | 7.063 |
+| ETTh2 | M2S-E2E-1Mbps | Native-C++ | 309693 | 3.150 | 20.318 | 192.56 | 30.73 | 713.55 | 57.70 | 6.775 |
+| ETTh2 | M2S-E2E-10Mbps | Native-C++ | 309897 | 3.148 | 20.331 | 189.28 | 4.19 | 745.89 | 36.75 | 5.837 |
+| ETTh2 | M2S-E2E-100Mbps | Native-C++ | 302682 | 3.223 | 19.858 | 228.67 | 53.62 | 737.85 | 58.43 | 5.983 |
+| ETTm2 | gorilla | Native-C++ | 2353900 | 1.658 | 38.608 | 699.59 | 79.27 | 784.21 | 169.19 | 7.487 |
+| ETTm2 | chimp | Native-C++ | 1721373 | 2.267 | 28.233 | 511.66 | 48.49 | 600.50 | 141.48 | 8.681 |
+| ETTm2 | chimp128 | Native-C++ | 1758678 | 2.219 | 28.845 | 436.79 | 47.53 | 565.15 | 195.04 | 9.901 |
+| ETTm2 | patas | Native-C++ | 1929611 | 2.022 | 31.649 | 692.68 | 174.61 | 907.19 | 149.01 | 6.666 |
+| ETTm2 | elf | Native-C++ | 1933317 | 2.018 | 31.709 | 188.57 | 4.69 | 249.54 | 73.59 | 27.044 |
+| ETTm2 | alp | Native-C++ | 3054479 | 1.277 | 50.098 | 227.54 | 22.79 | 1849.97 | 173.93 | 22.747 |
+| ETTm2 | fpzip | Native-C++ | 2151081 | 1.814 | 35.281 | 155.62 | 14.62 | 101.99 | 11.74 | 26.759 |
+| ETTm2 | zstd | Native-C++ | 984613 | 3.963 | 16.149 | 255.18 | 25.55 | 702.35 | 158.80 | 18.585 |
+| ETTm2 | lz4 | Native-C++ | 1548997 | 2.519 | 25.406 | 600.88 | 70.85 | 1548.32 | 254.78 | 7.856 |
+| ETTm2 | shuffle_zstd | Native-C++ | 1423667 | 2.741 | 23.350 | 233.66 | 14.58 | 582.87 | 87.20 | 20.019 |
+| ETTm2 | shuffle_lz4 | Native-C++ | 1894804 | 2.059 | 31.078 | 628.65 | 130.86 | 1022.64 | 284.28 | 8.137 |
+| ETTm2 | delta_shuffle_zstd | Native-C++ | 1450788 | 2.690 | 23.795 | 208.54 | 57.91 | 504.77 | 99.72 | 23.772 |
+| ETTm2 | Static-CrossColumn-ALP | Native-C++ | 3475799 | 1.123 | 57.008 | 165.23 | 51.32 | 589.00 | 72.39 | 34.643 |
+| ETTm2 | Sample-and-Select | Python-Router | 1292776 | 3.018 | 21.203 | 50.12 | 5.09 | 601.11 | 89.59 | 94.175 |
+| ETTm2 | OfflineTree-Standard-LODO | Python-Router | 1065222 | 3.663 | 17.471 | 106.13 | 10.71 | 695.27 | 152.16 | 38.883 |
+| ETTm2 | AdaEdge-inspired UCB | Python-Router | 1729895 | 2.256 | 28.373 | 113.61 | 29.56 | 627.14 | 141.54 | 52.037 |
+| ETTm2 | AdaEdge-inspired UCB-1Mbps | Python-Router | 1722991 | 2.265 | 28.260 | 130.96 | 6.87 | 623.96 | 159.19 | 50.619 |
+| ETTm2 | AdaEdge-inspired UCB-100Mbps | Python-Router | 1725581 | 2.261 | 28.302 | 136.18 | 42.87 | 735.05 | 147.33 | 44.494 |
+| ETTm2 | M2S-CR | Native-C++ | 1058289 | 3.687 | 17.358 | 184.97 | 8.38 | 606.87 | 32.51 | 23.087 |
+| ETTm2 | M2S-E2E-1Mbps | Native-C++ | 1058289 | 3.687 | 17.358 | 198.18 | 34.80 | 650.19 | 87.21 | 21.916 |
+| ETTm2 | M2S-E2E-10Mbps | Native-C++ | 1058289 | 3.687 | 17.358 | 217.01 | 35.45 | 800.02 | 14.64 | 21.839 |
+| ETTm2 | M2S-E2E-100Mbps | Native-C++ | 1030749 | 3.786 | 16.906 | 262.21 | 54.69 | 820.97 | 305.39 | 20.468 |
+| Weather | gorilla | Native-C++ | 6499894 | 1.362 | 46.989 | 689.47 | 21.51 | 746.35 | 87.27 | 18.494 |
+| Weather | chimp | Native-C++ | 5800033 | 1.526 | 41.930 | 547.01 | 35.01 | 580.62 | 67.74 | 16.390 |
+| Weather | chimp128 | Native-C++ | 2933196 | 3.018 | 21.205 | 514.84 | 18.88 | 670.74 | 48.17 | 17.649 |
+| Weather | patas | Native-C++ | 3377609 | 2.621 | 24.418 | 888.73 | 54.90 | 1386.65 | 150.81 | 11.050 |
+| Weather | elf | Native-C++ | 1879940 | 4.709 | 13.591 | 191.96 | 14.75 | 277.41 | 11.56 | 48.507 |
+| Weather | alp | Native-C++ | 1633672 | 5.419 | 11.810 | 167.64 | 11.11 | 2975.32 | 401.39 | 71.043 |
+| Weather | fpzip | Native-C++ | 5638183 | 1.570 | 40.760 | 151.39 | 1.84 | 95.90 | 2.86 | 61.543 |
+| Weather | zstd | Native-C++ | 2481020 | 3.568 | 17.936 | 244.19 | 25.71 | 859.98 | 54.66 | 40.361 |
+| Weather | lz4 | Native-C++ | 3689070 | 2.400 | 26.669 | 682.23 | 82.06 | 1400.63 | 899.46 | 14.441 |
+| Weather | shuffle_zstd | Native-C++ | 4219392 | 2.098 | 30.503 | 264.88 | 7.07 | 684.82 | 106.80 | 40.761 |
+| Weather | shuffle_lz4 | Native-C++ | 5862037 | 1.510 | 42.378 | 931.51 | 112.65 | 1620.57 | 258.62 | 11.868 |
+| Weather | delta_shuffle_zstd | Native-C++ | 4188468 | 2.114 | 30.279 | 217.05 | 35.42 | 665.64 | 154.71 | 42.130 |
+| Weather | Static-CrossColumn-ALP | Native-C++ | 1302535 | 6.797 | 9.416 | 211.64 | 2.33 | 1193.48 | 110.27 | 44.643 |
+| Weather | Sample-and-Select | Python-Router | 1315862 | 6.728 | 9.513 | 80.20 | 6.47 | 415.32 | 36.03 | 158.966 |
+| Weather | OfflineTree-Standard-LODO | Python-Router | 1202443 | 7.362 | 8.693 | 149.80 | 26.91 | 977.77 | 39.72 | 79.326 |
+| Weather | AdaEdge-inspired UCB | Python-Router | 1863610 | 4.750 | 13.472 | 138.95 | 42.96 | 719.06 | 200.37 | 80.701 |
+| Weather | AdaEdge-inspired UCB-1Mbps | Python-Router | 1861752 | 4.755 | 13.459 | 171.21 | 16.73 | 811.20 | 39.48 | 71.062 |
+| Weather | AdaEdge-inspired UCB-100Mbps | Python-Router | 1954980 | 4.528 | 14.133 | 166.28 | 56.01 | 613.02 | 285.20 | 78.551 |
+| Weather | M2S-CR | Native-C++ | 1218236 | 7.267 | 8.807 | 205.46 | 7.69 | 1279.70 | 175.93 | 46.646 |
+| Weather | M2S-E2E-1Mbps | Native-C++ | 1218236 | 7.267 | 8.807 | 227.09 | 24.33 | 1308.19 | 104.02 | 45.264 |
+| Weather | M2S-E2E-10Mbps | Native-C++ | 1217338 | 7.272 | 8.800 | 203.78 | 17.33 | 1279.26 | 72.03 | 45.378 |
+| Weather | M2S-E2E-100Mbps | Native-C++ | 1319272 | 6.710 | 9.537 | 242.12 | 43.39 | 960.94 | 519.76 | 43.022 |
+| ExchangeRate | gorilla | Native-C++ | 372574 | 1.303 | 49.100 | 629.89 | 29.27 | 817.31 | 21.37 | 0.873 |
+| ExchangeRate | chimp | Native-C++ | 350562 | 1.385 | 46.200 | 518.53 | 9.57 | 589.80 | 24.96 | 0.982 |
+| ExchangeRate | chimp128 | Native-C++ | 315362 | 1.540 | 41.561 | 396.22 | 5.72 | 530.39 | 19.69 | 1.326 |
+| ExchangeRate | patas | Native-C++ | 408305 | 1.189 | 53.809 | 837.85 | 43.07 | 1152.67 | 10.28 | 0.806 |
+| ExchangeRate | elf | Native-C++ | 139710 | 3.476 | 18.412 | 184.64 | 12.56 | 255.06 | 19.07 | 3.782 |
+| ExchangeRate | alp | Native-C++ | 140532 | 3.456 | 18.520 | 158.76 | 5.09 | 2861.30 | 275.42 | 3.150 |
+| ExchangeRate | fpzip | Native-C++ | 332643 | 1.460 | 43.838 | 143.48 | 3.84 | 96.35 | 3.51 | 3.417 |
+| ExchangeRate | zstd | Native-C++ | 327750 | 1.482 | 43.193 | 150.10 | 4.40 | 703.37 | 53.54 | 3.337 |
+| ExchangeRate | lz4 | Native-C++ | 372822 | 1.303 | 49.133 | 634.78 | 18.10 | 2268.29 | 93.94 | 0.822 |
+| ExchangeRate | shuffle_zstd | Native-C++ | 367598 | 1.321 | 48.445 | 428.61 | 15.18 | 1316.74 | 58.58 | 1.238 |
+| ExchangeRate | shuffle_lz4 | Native-C++ | 376083 | 1.291 | 49.563 | 1022.39 | 155.92 | 1562.35 | 299.37 | 0.742 |
+| ExchangeRate | delta_shuffle_zstd | Native-C++ | 368240 | 1.319 | 48.529 | 277.54 | 15.11 | 795.83 | 44.96 | 1.923 |
+| ExchangeRate | Static-CrossColumn-ALP | Native-C++ | 124272 | 3.908 | 16.377 | 193.65 | 16.03 | 1458.60 | 46.69 | 2.685 |
+| ExchangeRate | Sample-and-Select | Python-Router | 130465 | 3.722 | 17.194 | 54.52 | 9.82 | 310.45 | 20.09 | 12.046 |
+| ExchangeRate | OfflineTree-Standard-LODO | Python-Router | 132169 | 3.674 | 17.418 | 109.02 | 11.37 | 1210.15 | 120.31 | 5.079 |
+| ExchangeRate | AdaEdge-inspired UCB | Python-Router | 229002 | 2.121 | 30.179 | 131.71 | 9.14 | 655.82 | 25.70 | 4.654 |
+| ExchangeRate | AdaEdge-inspired UCB-1Mbps | Python-Router | 226329 | 2.146 | 29.827 | 135.35 | 2.75 | 658.76 | 2.90 | 3.710 |
+| ExchangeRate | AdaEdge-inspired UCB-100Mbps | Python-Router | 229568 | 2.115 | 30.254 | 136.98 | 9.34 | 671.23 | 21.04 | 3.743 |
+| ExchangeRate | M2S-CR | Native-C++ | 135157 | 3.593 | 17.812 | 152.33 | 2.29 | 1722.94 | 128.26 | 3.252 |
+| ExchangeRate | M2S-E2E-1Mbps | Native-C++ | 135157 | 3.593 | 17.812 | 140.15 | 14.39 | 1716.11 | 42.11 | 4.393 |
+| ExchangeRate | M2S-E2E-10Mbps | Native-C++ | 136132 | 3.567 | 17.940 | 152.98 | 2.61 | 1732.03 | 82.14 | 3.374 |
+| ExchangeRate | M2S-E2E-100Mbps | Native-C++ | 142593 | 3.406 | 18.792 | 155.52 | 10.67 | 2017.41 | 130.12 | 3.287 |
+| NationalIllness | gorilla | Native-C++ | 26842 | 2.015 | 31.756 | 513.64 | 79.74 | 812.19 | 70.32 | 0.160 |
+| NationalIllness | chimp | Native-C++ | 26818 | 2.017 | 31.728 | 385.24 | 20.52 | 605.77 | 41.99 | 0.157 |
+| NationalIllness | chimp128 | Native-C++ | 30923 | 1.749 | 36.584 | 381.59 | 6.88 | 568.44 | 8.34 | 0.165 |
+| NationalIllness | patas | Native-C++ | 34511 | 1.568 | 40.829 | 632.40 | 36.09 | 1052.47 | 57.78 | 0.096 |
+| NationalIllness | elf | Native-C++ | 22911 | 2.361 | 27.106 | 142.43 | 3.59 | 237.95 | 2.36 | 0.382 |
+| NationalIllness | alp | Native-C++ | 21596 | 2.505 | 25.550 | 151.80 | 6.64 | 1269.62 | 597.06 | 0.417 |
+| NationalIllness | fpzip | Native-C++ | 43927 | 1.231 | 51.969 | 127.75 | 0.81 | 85.84 | 6.54 | 0.433 |
+| NationalIllness | zstd | Native-C++ | 26014 | 2.079 | 30.777 | 189.92 | 0.27 | 688.68 | 23.63 | 0.291 |
+| NationalIllness | lz4 | Native-C++ | 36171 | 1.496 | 42.793 | 547.51 | 20.05 | 1540.45 | 26.21 | 0.109 |
+| NationalIllness | shuffle_zstd | Native-C++ | 24429 | 2.214 | 28.902 | 340.53 | 9.45 | 962.36 | 21.12 | 0.207 |
+| NationalIllness | shuffle_lz4 | Native-C++ | 25473 | 2.124 | 30.137 | 887.46 | 44.69 | 1607.46 | 89.53 | 0.064 |
+| NationalIllness | delta_shuffle_zstd | Native-C++ | 24375 | 2.219 | 28.838 | 294.31 | 25.49 | 718.46 | 79.63 | 0.417 |
+| NationalIllness | Static-CrossColumn-ALP | Native-C++ | 20528 | 2.635 | 24.286 | 173.30 | 2.95 | 1315.82 | 105.57 | 0.329 |
+| NationalIllness | Sample-and-Select | Python-Router | 22369 | 2.418 | 26.464 | 84.92 | 3.21 | 802.03 | 28.06 | 0.658 |
+| NationalIllness | OfflineTree-Standard-LODO | Python-Router | 22240 | 2.432 | 26.312 | 111.43 | 0.55 | 1010.18 | 8.44 | 0.512 |
+| NationalIllness | AdaEdge-inspired UCB | Python-Router | 23695 | 2.283 | 28.033 | 119.55 | 4.98 | 840.82 | 58.88 | 0.663 |
+| NationalIllness | AdaEdge-inspired UCB-1Mbps | Python-Router | 23695 | 2.283 | 28.033 | 110.20 | 16.76 | 773.71 | 77.47 | 0.654 |
+| NationalIllness | AdaEdge-inspired UCB-100Mbps | Python-Router | 23435 | 2.308 | 27.726 | 142.54 | 4.57 | 618.07 | 59.62 | 0.551 |
+| NationalIllness | M2S-CR | Native-C++ | 22240 | 2.432 | 26.312 | 157.48 | 4.90 | 1000.93 | 49.97 | 0.355 |
+| NationalIllness | M2S-E2E-1Mbps | Native-C++ | 22240 | 2.432 | 26.312 | 157.57 | 10.16 | 998.54 | 49.74 | 0.357 |
+| NationalIllness | M2S-E2E-10Mbps | Native-C++ | 22240 | 2.432 | 26.312 | 149.95 | 12.31 | 901.04 | 138.25 | 0.390 |
+| NationalIllness | M2S-E2E-100Mbps | Native-C++ | 21690 | 2.494 | 25.661 | 213.44 | 11.95 | 1001.50 | 26.90 | 0.256 |
+| Electricity | gorilla | Native-C++ | 14753852 | 4.578 | 13.979 | 776.97 | 11.66 | 850.11 | 21.12 | 88.453 |
+| Electricity | chimp | Native-C++ | 19184574 | 3.521 | 18.177 | 429.16 | 3.97 | 593.50 | 12.72 | 169.751 |
+| Electricity | chimp128 | Native-C++ | 26554282 | 2.544 | 25.159 | 490.12 | 46.03 | 537.23 | 28.67 | 149.092 |
+| Electricity | patas | Native-C++ | 27056967 | 2.497 | 25.636 | 741.08 | 22.05 | 942.06 | 146.05 | 101.029 |
+| Electricity | elf | Native-C++ | 16174381 | 4.176 | 15.325 | 166.00 | 4.58 | 288.33 | 14.21 | 412.715 |
+| Electricity | alp | Native-C++ | 11424578 | 5.913 | 10.824 | 168.36 | 3.98 | 1692.66 | 335.15 | 410.231 |
+| Electricity | fpzip | Native-C++ | 53173708 | 1.270 | 50.380 | 122.45 | 3.34 | 83.37 | 2.53 | 576.540 |
+| Electricity | zstd | Native-C++ | 15994459 | 4.223 | 15.154 | 294.08 | 11.87 | 526.58 | 45.80 | 240.349 |
+| Electricity | lz4 | Native-C++ | 28549121 | 2.366 | 27.049 | 611.21 | 5.99 | 1350.62 | 108.09 | 119.232 |
+| Electricity | shuffle_zstd | Native-C++ | 12120824 | 5.573 | 11.484 | 467.07 | 13.10 | 743.76 | 20.10 | 153.430 |
+| Electricity | shuffle_lz4 | Native-C++ | 16227830 | 4.163 | 15.375 | 1254.86 | 130.94 | 1258.18 | 290.43 | 63.379 |
+| Electricity | delta_shuffle_zstd | Native-C++ | 13370583 | 5.052 | 12.668 | 398.82 | 15.41 | 660.35 | 37.05 | 179.888 |
+| Electricity | Static-CrossColumn-ALP | Native-C++ | 10751011 | 6.283 | 10.186 | 270.77 | 7.13 | 950.68 | 29.14 | 256.511 |
+| Electricity | Sample-and-Select | Python-Router | 11893846 | 5.679 | 11.269 | 91.79 | 4.15 | 761.33 | 69.01 | 748.150 |
+| Electricity | OfflineTree-Standard-LODO | Python-Router | 10774079 | 6.270 | 10.208 | 125.95 | 14.01 | 960.30 | 17.98 | 590.311 |
+| Electricity | AdaEdge-inspired UCB | Python-Router | 13331609 | 5.067 | 12.631 | 155.17 | 3.91 | 723.87 | 122.19 | 491.467 |
+| Electricity | AdaEdge-inspired UCB-1Mbps | Python-Router | 13321622 | 5.071 | 12.622 | 153.70 | 5.59 | 726.28 | 55.99 | 491.027 |
+| Electricity | AdaEdge-inspired UCB-100Mbps | Python-Router | 13488564 | 5.008 | 12.780 | 191.28 | 10.72 | 724.77 | 68.05 | 376.492 |
+| Electricity | M2S-CR | Native-C++ | 10768201 | 6.273 | 10.202 | 174.67 | 2.88 | 981.96 | 31.72 | 389.728 |
+| Electricity | M2S-E2E-1Mbps | Native-C++ | 10768201 | 6.273 | 10.202 | 179.45 | 12.26 | 962.80 | 29.05 | 407.487 |
+| Electricity | M2S-E2E-10Mbps | Native-C++ | 10767134 | 6.274 | 10.201 | 174.33 | 12.33 | 1072.13 | 62.83 | 396.695 |
+| Electricity | M2S-E2E-100Mbps | Native-C++ | 10916434 | 6.188 | 10.343 | 213.86 | 9.50 | 1228.10 | 173.89 | 332.635 |
+| Traffic | gorilla | Native-C++ | 110509646 | 1.095 | 58.459 | 486.32 | 5.39 | 538.54 | 23.30 | 257.467 |
+| Traffic | chimp | Native-C++ | 105857642 | 1.143 | 55.998 | 378.08 | 12.84 | 423.61 | 4.18 | 321.959 |
+| Traffic | chimp128 | Native-C++ | 83010065 | 1.457 | 43.912 | 317.38 | 8.78 | 412.22 | 20.04 | 402.890 |
+| Traffic | patas | Native-C++ | 103137853 | 1.173 | 54.560 | 492.61 | 32.40 | 682.91 | 73.64 | 253.505 |
+| Traffic | elf | Native-C++ | 34451705 | 3.512 | 18.225 | 159.42 | 1.56 | 225.40 | 6.55 | 797.076 |
+| Traffic | alp | Native-C++ | 25067056 | 4.826 | 13.260 | 159.17 | 4.49 | 1394.77 | 160.70 | 783.694 |
+| Traffic | fpzip | Native-C++ | 100378137 | 1.205 | 53.100 | 115.89 | 3.58 | 77.45 | 2.97 | 1102.715 |
+| Traffic | zstd | Native-C++ | 57565188 | 2.102 | 30.452 | 181.12 | 1.29 | 644.77 | 18.05 | 731.885 |
+| Traffic | lz4 | Native-C++ | 70560831 | 1.715 | 37.327 | 413.14 | 8.56 | 1077.79 | 57.89 | 301.526 |
+| Traffic | shuffle_zstd | Native-C++ | 101344552 | 1.194 | 53.611 | 234.31 | 16.84 | 889.23 | 119.93 | 540.289 |
+| Traffic | shuffle_lz4 | Native-C++ | 102198386 | 1.184 | 54.063 | 696.30 | 23.78 | 993.07 | 176.64 | 185.623 |
+| Traffic | delta_shuffle_zstd | Native-C++ | 104410333 | 1.159 | 55.233 | 232.23 | 6.56 | 661.51 | 41.29 | 540.166 |
+| Traffic | Static-CrossColumn-ALP | Native-C++ | 20685469 | 5.849 | 10.943 | 258.73 | 10.12 | 619.31 | 13.83 | 484.520 |
+| Traffic | Sample-and-Select | Python-Router | 21803443 | 5.549 | 11.534 | 95.43 | 5.31 | 444.42 | 63.31 | 1360.194 |
+| Traffic | OfflineTree-Standard-LODO | Python-Router | 20776309 | 5.823 | 10.991 | 118.31 | 5.26 | 622.87 | 49.67 | 1107.830 |
+| Traffic | AdaEdge-inspired UCB | Python-Router | 25892289 | 4.673 | 13.697 | 124.81 | 2.78 | 593.05 | 16.10 | 999.234 |
+| Traffic | AdaEdge-inspired UCB-1Mbps | Python-Router | 25871900 | 4.676 | 13.686 | 122.25 | 6.76 | 568.75 | 22.33 | 1043.855 |
+| Traffic | AdaEdge-inspired UCB-100Mbps | Python-Router | 27737577 | 4.362 | 14.673 | 155.04 | 1.92 | 656.10 | 32.39 | 837.176 |
+| Traffic | M2S-CR | Native-C++ | 20449192 | 5.916 | 10.818 | 149.22 | 6.15 | 656.27 | 25.85 | 827.914 |
+| Traffic | M2S-E2E-1Mbps | Native-C++ | 20443768 | 5.918 | 10.815 | 148.98 | 6.34 | 649.21 | 39.12 | 874.209 |
+| Traffic | M2S-E2E-10Mbps | Native-C++ | 20437420 | 5.920 | 10.811 | 149.94 | 11.25 | 622.06 | 131.55 | 865.403 |
+| Traffic | M2S-E2E-100Mbps | Native-C++ | 22351632 | 5.413 | 11.824 | 185.16 | 4.60 | 843.93 | 22.65 | 688.448 |
+| ElectricityLD | gorilla | Native-C++ | 269959136 | 1.538 | 41.616 | 560.60 | 134.58 | 564.07 | 83.58 | 850.635 |
+| ElectricityLD | chimp | Native-C++ | 259965704 | 1.597 | 40.076 | 527.80 | 37.98 | 502.51 | 34.81 | 883.881 |
+| ElectricityLD | chimp128 | Native-C++ | 134719446 | 3.082 | 20.768 | 476.44 | 104.92 | 531.60 | 138.39 | 947.846 |
+| ElectricityLD | patas | Native-C++ | 184397726 | 2.251 | 28.426 | 657.39 | 70.09 | 799.99 | 105.10 | 677.582 |
+| ElectricityLD | elf | Native-C++ | 273685359 | 1.517 | 42.191 | 154.48 | 28.01 | 227.17 | 27.80 | 3280.301 |
+| ElectricityLD | alp | Native-C++ | 287320838 | 1.445 | 44.293 | 207.74 | 38.42 | 987.48 | 234.62 | 2288.586 |
+| ElectricityLD | fpzip | Native-C++ | 247122407 | 1.680 | 38.096 | 141.47 | 13.22 | 95.08 | 11.32 | 3198.025 |
+| ElectricityLD | zstd | Native-C++ | 95148520 | 4.363 | 14.668 | 286.36 | 34.33 | 755.12 | 117.77 | 1568.304 |
+| ElectricityLD | lz4 | Native-C++ | 146193791 | 2.840 | 22.537 | 672.78 | 38.75 | 1034.12 | 80.28 | 688.049 |
+| ElectricityLD | shuffle_zstd | Native-C++ | 246075575 | 1.687 | 37.935 | 267.72 | 29.23 | 600.84 | 121.13 | 1751.445 |
+| ElectricityLD | shuffle_lz4 | Native-C++ | 273948515 | 1.515 | 42.231 | 646.25 | 190.11 | 920.02 | 244.58 | 730.382 |
+| ElectricityLD | delta_shuffle_zstd | Native-C++ | 246878017 | 1.682 | 38.058 | 230.56 | 36.07 | 518.10 | 156.78 | 1880.902 |
+| ElectricityLD | Static-CrossColumn-ALP | Native-C++ | 273966903 | 1.515 | 42.234 | 202.69 | 24.26 | 758.19 | 65.10 | 2328.346 |
+| ElectricityLD | Sample-and-Select | Python-Router | 122153295 | 3.399 | 18.831 | 59.67 | 13.04 | 562.31 | 135.36 | 7165.916 |
+| ElectricityLD | OfflineTree-Standard-LODO | Python-Router | 215357056 | 1.928 | 33.199 | 133.21 | 15.89 | 892.51 | 135.27 | 3350.326 |
+| ElectricityLD | AdaEdge-inspired UCB | Python-Router | 174259979 | 2.382 | 26.864 | 158.75 | 21.41 | 633.33 | 125.76 | 3440.303 |
+| ElectricityLD | AdaEdge-inspired UCB-1Mbps | Python-Router | 174310137 | 2.382 | 26.871 | 139.15 | 25.36 | 592.13 | 137.18 | 3630.602 |
+| ElectricityLD | AdaEdge-inspired UCB-100Mbps | Python-Router | 174044886 | 2.385 | 26.830 | 150.69 | 17.39 | 729.01 | 109.44 | 3032.711 |
+| ElectricityLD | M2S-CR | Native-C++ | 95267384 | 4.358 | 14.686 | 202.18 | 42.30 | 762.47 | 191.68 | 2427.117 |
+| ElectricityLD | M2S-E2E-1Mbps | Native-C++ | 95267384 | 4.358 | 14.686 | 217.36 | 21.45 | 779.12 | 48.68 | 2379.987 |
+| ElectricityLD | M2S-E2E-10Mbps | Native-C++ | 95267384 | 4.358 | 14.686 | 216.75 | 11.32 | 717.82 | 105.57 | 2214.800 |
+| ElectricityLD | M2S-E2E-100Mbps | Native-C++ | 101273366 | 4.099 | 15.612 | 309.84 | 36.08 | 687.69 | 93.24 | 1572.197 |
+| UCIHydraulic | gorilla | Native-C++ | 13108256 | 1.373 | 46.626 | 745.68 | 38.33 | 801.77 | 38.70 | 34.458 |
+| UCIHydraulic | chimp | Native-C++ | 12079181 | 1.490 | 42.965 | 538.42 | 18.57 | 620.52 | 1.52 | 35.284 |
+| UCIHydraulic | chimp128 | Native-C++ | 5553368 | 3.240 | 19.753 | 532.00 | 29.47 | 707.88 | 50.25 | 36.957 |
+| UCIHydraulic | patas | Native-C++ | 7382775 | 2.437 | 26.260 | 827.03 | 49.59 | 1219.26 | 37.31 | 29.349 |
+| UCIHydraulic | elf | Native-C++ | 3765679 | 4.778 | 13.394 | 205.70 | 1.30 | 280.27 | 10.91 | 88.110 |
+| UCIHydraulic | alp | Native-C++ | 3166694 | 5.682 | 11.264 | 171.72 | 1.62 | 3129.02 | 227.06 | 105.210 |
+| UCIHydraulic | fpzip | Native-C++ | 11517966 | 1.562 | 40.969 | 149.87 | 2.90 | 101.44 | 0.04 | 122.718 |
+| UCIHydraulic | zstd | Native-C++ | 4433741 | 4.058 | 15.771 | 295.81 | 7.30 | 976.24 | 40.97 | 64.284 |
+| UCIHydraulic | lz4 | Native-C++ | 7292637 | 2.467 | 25.940 | 689.10 | 57.78 | 1916.05 | 47.88 | 28.511 |
+| UCIHydraulic | shuffle_zstd | Native-C++ | 10958162 | 1.642 | 38.978 | 240.98 | 2.57 | 725.85 | 42.61 | 76.353 |
+| UCIHydraulic | shuffle_lz4 | Native-C++ | 12958080 | 1.389 | 46.092 | 935.69 | 21.58 | 1592.29 | 55.70 | 20.311 |
+| UCIHydraulic | delta_shuffle_zstd | Native-C++ | 11334547 | 1.587 | 40.317 | 225.70 | 15.09 | 648.70 | 15.39 | 81.867 |
+| UCIHydraulic | Static-CrossColumn-ALP | Native-C++ | 2784062 | 6.463 | 9.903 | 272.16 | 15.33 | 1016.99 | 15.63 | 69.459 |
+| UCIHydraulic | Sample-and-Select | Python-Router | 3221954 | 5.584 | 11.460 | 70.02 | 0.41 | 364.43 | 39.69 | 264.513 |
+| UCIHydraulic | OfflineTree-Standard-LODO | Python-Router | 2930738 | 6.139 | 10.425 | 129.60 | 6.63 | 1213.79 | 74.96 | 141.851 |
+| UCIHydraulic | AdaEdge-inspired UCB | Python-Router | 4813732 | 3.738 | 17.122 | 162.40 | 3.17 | 794.57 | 24.45 | 113.707 |
+| UCIHydraulic | AdaEdge-inspired UCB-1Mbps | Python-Router | 4830834 | 3.725 | 17.183 | 164.62 | 7.60 | 780.90 | 10.69 | 117.697 |
+| UCIHydraulic | AdaEdge-inspired UCB-100Mbps | Python-Router | 4998430 | 3.600 | 17.779 | 184.82 | 7.28 | 849.19 | 24.76 | 101.392 |
+| UCIHydraulic | M2S-CR | Native-C++ | 2847019 | 6.320 | 10.127 | 189.74 | 5.37 | 1337.52 | 109.75 | 98.112 |
+| UCIHydraulic | M2S-E2E-1Mbps | Native-C++ | 2847019 | 6.320 | 10.127 | 190.85 | 2.22 | 1271.12 | 30.89 | 94.915 |
+| UCIHydraulic | M2S-E2E-10Mbps | Native-C++ | 2846532 | 6.321 | 10.125 | 191.96 | 7.77 | 1282.46 | 104.81 | 97.825 |
+| UCIHydraulic | M2S-E2E-100Mbps | Native-C++ | 3007484 | 5.983 | 10.698 | 199.20 | 4.01 | 1632.43 | 97.39 | 96.314 |
+| UCIGasDrift | gorilla | Native-C++ | 13759072 | 1.035 | 61.822 | 675.63 | 32.62 | 698.44 | 44.68 | 21.388 |
+| UCIGasDrift | chimp | Native-C++ | 12735235 | 1.118 | 57.222 | 515.95 | 18.41 | 548.23 | 25.61 | 33.738 |
+| UCIGasDrift | chimp128 | Native-C++ | 12549725 | 1.135 | 56.388 | 397.57 | 13.00 | 495.76 | 3.52 | 37.008 |
+| UCIGasDrift | patas | Native-C++ | 15462198 | 0.921 | 69.474 | 928.89 | 13.79 | 991.90 | 12.92 | 15.570 |
+| UCIGasDrift | elf | Native-C++ | 7608649 | 1.872 | 34.187 | 151.86 | 2.89 | 209.53 | 5.49 | 94.141 |
+| UCIGasDrift | alp | Native-C++ | 6173896 | 2.307 | 27.740 | 166.37 | 4.51 | 2784.70 | 230.83 | 87.671 |
+| UCIGasDrift | fpzip | Native-C++ | 11980486 | 1.189 | 53.830 | 126.65 | 0.31 | 80.91 | 2.08 | 114.643 |
+| UCIGasDrift | zstd | Native-C++ | 13137411 | 1.084 | 59.029 | 194.29 | 3.90 | 730.00 | 36.43 | 74.191 |
+| UCIGasDrift | lz4 | Native-C++ | 14060198 | 1.013 | 63.175 | 1373.58 | 72.59 | 2456.14 | 230.69 | 12.293 |
+| UCIGasDrift | shuffle_zstd | Native-C++ | 12363051 | 1.152 | 55.549 | 380.58 | 11.16 | 1329.07 | 78.82 | 38.262 |
+| UCIGasDrift | shuffle_lz4 | Native-C++ | 12557408 | 1.134 | 56.423 | 1214.09 | 18.57 | 1576.57 | 63.86 | 12.025 |
+| UCIGasDrift | delta_shuffle_zstd | Native-C++ | 12615155 | 1.129 | 56.682 | 317.98 | 9.92 | 1160.37 | 38.21 | 45.977 |
+| UCIGasDrift | Static-CrossColumn-ALP | Native-C++ | 5388155 | 2.644 | 24.210 | 269.83 | 4.84 | 1007.71 | 25.68 | 53.815 |
+| UCIGasDrift | Sample-and-Select | Python-Router | 5442157 | 2.617 | 24.453 | 118.65 | 10.19 | 730.94 | 68.01 | 124.780 |
+| UCIGasDrift | OfflineTree-Standard-LODO | Python-Router | 5319346 | 2.678 | 23.901 | 141.66 | 4.12 | 999.34 | 62.46 | 103.277 |
+| UCIGasDrift | AdaEdge-inspired UCB | Python-Router | 5679315 | 2.508 | 25.518 | 141.11 | 4.32 | 875.82 | 3.44 | 104.203 |
+| UCIGasDrift | AdaEdge-inspired UCB-1Mbps | Python-Router | 5677889 | 2.509 | 25.512 | 142.43 | 0.46 | 907.88 | 53.18 | 109.792 |
+| UCIGasDrift | AdaEdge-inspired UCB-100Mbps | Python-Router | 5705060 | 2.497 | 25.634 | 195.34 | 7.53 | 948.36 | 80.50 | 76.032 |
+| UCIGasDrift | M2S-CR | Native-C++ | 5323032 | 2.676 | 23.917 | 180.78 | 6.00 | 940.72 | 67.12 | 84.215 |
+| UCIGasDrift | M2S-E2E-1Mbps | Native-C++ | 5323032 | 2.676 | 23.917 | 180.62 | 2.74 | 973.85 | 81.87 | 83.131 |
+| UCIGasDrift | M2S-E2E-10Mbps | Native-C++ | 5323032 | 2.676 | 23.917 | 183.11 | 3.07 | 999.79 | 6.74 | 79.792 |
+| UCIGasDrift | M2S-E2E-100Mbps | Native-C++ | 5584443 | 2.551 | 25.092 | 249.85 | 11.94 | 1101.63 | 14.37 | 60.382 |
+| UCIHARInertial | gorilla | Native-C++ | 47255719 | 1.004 | 63.727 | 602.06 | 34.48 | 649.36 | 31.69 | 85.819 |
+| UCIHARInertial | chimp | Native-C++ | 42619719 | 1.114 | 57.476 | 442.32 | 11.02 | 508.04 | 2.54 | 110.888 |
+| UCIHARInertial | chimp128 | Native-C++ | 42614543 | 1.114 | 57.469 | 351.82 | 6.74 | 458.59 | 11.91 | 137.493 |
+| UCIHARInertial | patas | Native-C++ | 52666684 | 0.901 | 71.025 | 713.79 | 50.51 | 919.21 | 15.23 | 68.599 |
+| UCIHARInertial | elf | Native-C++ | 24450069 | 1.941 | 32.973 | 145.43 | 2.08 | 202.61 | 9.35 | 330.692 |
+| UCIHARInertial | alp | Native-C++ | 22975678 | 2.066 | 30.984 | 164.10 | 2.72 | 2386.88 | 31.35 | 294.241 |
+| UCIHARInertial | fpzip | Native-C++ | 40657509 | 1.167 | 54.829 | 116.03 | 0.41 | 78.04 | 1.69 | 438.637 |
+| UCIHARInertial | zstd | Native-C++ | 45175934 | 1.051 | 60.923 | 338.90 | 16.15 | 766.50 | 20.00 | 140.730 |
+| UCIHARInertial | lz4 | Native-C++ | 47728528 | 0.994 | 64.365 | 1374.42 | 61.29 | 2510.53 | 181.18 | 36.078 |
+| UCIHARInertial | shuffle_zstd | Native-C++ | 41951523 | 1.131 | 56.574 | 359.69 | 1.35 | 1266.71 | 36.02 | 132.887 |
+| UCIHARInertial | shuffle_lz4 | Native-C++ | 42918400 | 1.106 | 57.878 | 941.36 | 53.83 | 1450.35 | 219.12 | 51.882 |
+| UCIHARInertial | delta_shuffle_zstd | Native-C++ | 43261479 | 1.097 | 58.341 | 299.48 | 11.42 | 1096.95 | 31.46 | 177.899 |
+| UCIHARInertial | Static-CrossColumn-ALP | Native-C++ | 22601007 | 2.100 | 30.479 | 199.19 | 5.66 | 1003.99 | 107.44 | 248.840 |
+| UCIHARInertial | Sample-and-Select | Python-Router | 23254213 | 2.041 | 31.360 | 54.36 | 0.37 | 238.99 | 5.04 | 885.084 |
+| UCIHARInertial | OfflineTree-Standard-LODO | Python-Router | 22636610 | 2.097 | 30.527 | 110.40 | 2.50 | 1394.66 | 51.51 | 430.614 |
+| UCIHARInertial | AdaEdge-inspired UCB | Python-Router | 31236949 | 1.519 | 42.125 | 124.30 | 3.16 | 545.03 | 42.28 | 386.285 |
+| UCIHARInertial | AdaEdge-inspired UCB-1Mbps | Python-Router | 31207781 | 1.521 | 42.086 | 129.27 | 4.17 | 555.44 | 14.13 | 377.621 |
+| UCIHARInertial | AdaEdge-inspired UCB-100Mbps | Python-Router | 31825025 | 1.491 | 42.918 | 138.92 | 1.88 | 595.65 | 9.30 | 356.392 |
+| UCIHARInertial | M2S-CR | Native-C++ | 22449858 | 2.114 | 30.275 | 145.77 | 3.60 | 477.63 | 28.60 | 337.934 |
+| UCIHARInertial | M2S-E2E-1Mbps | Native-C++ | 22449525 | 2.114 | 30.275 | 143.27 | 3.98 | 472.67 | 18.48 | 337.034 |
+| UCIHARInertial | M2S-E2E-10Mbps | Native-C++ | 22442695 | 2.115 | 30.265 | 144.19 | 3.48 | 471.83 | 2.43 | 335.784 |
+| UCIHARInertial | M2S-E2E-100Mbps | Native-C++ | 22551313 | 2.104 | 30.412 | 159.98 | 3.12 | 1188.46 | 476.63 | 307.062 |
 
 
 ## Ablations
 
 | Dataset | Method | Path | Bytes | CR | bpv | Encode MB/s | Encode IQR | Decode MB/s | Decode IQR | Encode P95 ms |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| ETTh1 | M2S-Uni-Router | Native-C++ | 296720 | 3.288 | 19.467 | 234.35 | 12.77 | 860.52 | 32.95 | 4.538 |
-| ETTh1 | M2S-MV-Fixed-ALP | Native-C++ | 861066 | 1.133 | 56.491 | 237.67 | 5.90 | 2823.50 | 128.95 | 4.246 |
-| ETTh1 | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 477788 | 2.042 | 31.346 | 195.45 | 7.63 | 672.48 | 42.94 | 5.159 |
-| ETTh1 | M2S-MV-NoFallback | Native-C++ | 488654 | 1.996 | 32.059 | 157.90 | 5.25 | 740.04 | 56.69 | 6.606 |
-| ETTh1 | M2S-Full-CR | Native-C++ | 296720 | 3.288 | 19.467 | 207.93 | 13.01 | 858.30 | 27.15 | 4.747 |
-| ETTh1 | Static-CrossColumn-ALP | Native-C++ | 861066 | 1.133 | 56.491 | 293.75 | 6.32 | 2764.77 | 297.08 | 3.688 |
-| ETTm1 | M2S-Uni-Router | Native-C++ | 502351 | 3.653 | 17.521 | 246.43 | 9.96 | 829.51 | 13.38 | 7.940 |
-| ETTm1 | M2S-MV-Fixed-ALP | Native-C++ | 1597894 | 1.148 | 55.730 | 227.00 | 13.45 | 2488.11 | 406.12 | 9.270 |
-| ETTm1 | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 844363 | 2.173 | 29.449 | 199.31 | 16.77 | 689.92 | 11.51 | 10.122 |
-| ETTm1 | M2S-MV-NoFallback | Native-C++ | 947485 | 1.937 | 33.046 | 183.19 | 4.85 | 778.82 | 22.67 | 10.558 |
-| ETTm1 | M2S-Full-CR | Native-C++ | 505926 | 3.627 | 17.645 | 215.87 | 14.51 | 883.81 | 62.08 | 8.822 |
-| ETTm1 | Static-CrossColumn-ALP | Native-C++ | 1599111 | 1.148 | 55.773 | 308.15 | 17.19 | 2643.66 | 286.28 | 6.480 |
-| AppliancesEnergy | M2S-Uni-Router | Native-C++ | 1536786 | 2.877 | 22.249 | 425.32 | 31.14 | 760.53 | 45.80 | 11.012 |
-| AppliancesEnergy | M2S-MV-Fixed-ALP | Native-C++ | 2575635 | 1.716 | 37.289 | 142.29 | 2.38 | 2833.10 | 45.27 | 31.756 |
-| AppliancesEnergy | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 1693292 | 2.611 | 24.515 | 185.01 | 2.30 | 722.66 | 40.48 | 24.271 |
-| AppliancesEnergy | M2S-MV-NoFallback | Native-C++ | 2019187 | 2.189 | 29.233 | 238.98 | 8.36 | 745.84 | 45.33 | 18.591 |
-| AppliancesEnergy | M2S-Full-CR | Native-C++ | 1420208 | 3.113 | 20.561 | 310.73 | 8.07 | 745.43 | 19.62 | 15.241 |
-| AppliancesEnergy | Static-CrossColumn-ALP | Native-C++ | 2875227 | 1.537 | 41.626 | 167.37 | 4.08 | 1300.96 | 28.61 | 29.554 |
-| AirQualityUCI | M2S-Uni-Router | Native-C++ | 187059 | 5.202 | 12.302 | 166.56 | 10.69 | 3023.97 | 431.29 | 6.193 |
-| AirQualityUCI | M2S-MV-Fixed-ALP | Native-C++ | 168325 | 5.781 | 11.070 | 174.32 | 12.35 | 1382.69 | 191.52 | 5.657 |
-| AirQualityUCI | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 199191 | 4.885 | 13.100 | 297.36 | 5.09 | 978.37 | 49.54 | 3.367 |
-| AirQualityUCI | M2S-MV-NoFallback | Native-C++ | 159343 | 6.107 | 10.480 | 224.63 | 18.45 | 1186.70 | 82.27 | 4.769 |
-| AirQualityUCI | M2S-Full-CR | Native-C++ | 166471 | 5.846 | 10.948 | 203.53 | 15.02 | 1322.64 | 59.56 | 5.175 |
-| AirQualityUCI | Static-CrossColumn-ALP | Native-C++ | 162449 | 5.990 | 10.684 | 218.27 | 26.12 | 1288.02 | 151.73 | 4.766 |
-| BeijingAirQuality | M2S-Uni-Router | Native-C++ | 420600 | 6.856 | 9.335 | 191.57 | 4.60 | 1859.47 | 122.71 | 15.796 |
-| BeijingAirQuality | M2S-MV-Fixed-ALP | Native-C++ | 462988 | 6.228 | 10.276 | 163.28 | 3.70 | 2012.11 | 29.77 | 18.543 |
-| BeijingAirQuality | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 495867 | 5.815 | 11.006 | 296.76 | 3.65 | 869.82 | 17.13 | 10.028 |
-| BeijingAirQuality | M2S-MV-NoFallback | Native-C++ | 451968 | 6.380 | 10.031 | 188.98 | 8.54 | 1552.92 | 111.10 | 15.986 |
-| BeijingAirQuality | M2S-Full-CR | Native-C++ | 413500 | 6.974 | 9.177 | 186.95 | 2.99 | 1455.00 | 81.08 | 15.904 |
-| BeijingAirQuality | Static-CrossColumn-ALP | Native-C++ | 465829 | 6.190 | 10.339 | 180.17 | 6.39 | 1548.92 | 86.00 | 16.232 |
-| JenaClimate | M2S-Uni-Router | Native-C++ | 659456 | 5.565 | 11.500 | 164.73 | 2.42 | 3444.13 | 123.03 | 23.187 |
-| JenaClimate | M2S-MV-Fixed-ALP | Native-C++ | 495508 | 7.407 | 8.641 | 226.22 | 5.34 | 1228.30 | 89.63 | 16.696 |
-| JenaClimate | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 989215 | 3.710 | 17.251 | 270.04 | 13.81 | 754.90 | 63.35 | 14.450 |
-| JenaClimate | M2S-MV-NoFallback | Native-C++ | 505315 | 7.263 | 8.812 | 249.91 | 13.36 | 1160.20 | 49.86 | 15.143 |
-| JenaClimate | M2S-Full-CR | Native-C++ | 495508 | 7.407 | 8.641 | 223.84 | 14.10 | 1258.15 | 124.13 | 17.531 |
-| JenaClimate | Static-CrossColumn-ALP | Native-C++ | 537273 | 6.831 | 9.369 | 256.83 | 2.86 | 1214.75 | 189.78 | 14.567 |
-| SyntheticDrift | M2S-Uni-Router | Native-C++ | 1118207 | 1.875 | 34.125 | 221.48 | 7.20 | 2195.40 | 8.69 | 10.371 |
-| SyntheticDrift | M2S-MV-Fixed-ALP | Native-C++ | 980884 | 2.138 | 29.934 | 178.59 | 3.36 | 1585.31 | 151.82 | 12.327 |
-| SyntheticDrift | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 1211316 | 1.731 | 36.966 | 207.18 | 11.86 | 986.93 | 21.98 | 10.391 |
-| SyntheticDrift | M2S-MV-NoFallback | Native-C++ | 991575 | 2.115 | 30.260 | 246.97 | 6.41 | 1289.37 | 24.87 | 9.175 |
-| SyntheticDrift | M2S-Full-CR | Native-C++ | 997240 | 2.103 | 30.433 | 182.75 | 4.99 | 1310.08 | 88.72 | 11.652 |
-| SyntheticDrift | Static-CrossColumn-ALP | Native-C++ | 1349889 | 1.554 | 41.195 | 211.82 | 11.95 | 437.01 | 5.54 | 10.732 |
-| ETTh2 | M2S-Uni-Router | Native-C++ | 302478 | 3.225 | 19.844 | 228.96 | 40.79 | 677.71 | 178.19 | 5.662 |
-| ETTh2 | M2S-MV-Fixed-ALP | Native-C++ | 781391 | 1.248 | 51.264 | 205.27 | 21.81 | 2358.81 | 493.09 | 6.414 |
-| ETTh2 | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 415692 | 2.347 | 27.272 | 178.55 | 8.78 | 532.03 | 111.01 | 6.167 |
-| ETTh2 | M2S-MV-NoFallback | Native-C++ | 520742 | 1.873 | 34.164 | 166.99 | 9.61 | 629.39 | 54.69 | 6.570 |
-| ETTh2 | M2S-Full-CR | Native-C++ | 309693 | 3.150 | 20.318 | 191.02 | 2.06 | 781.03 | 13.31 | 5.398 |
-| ETTh2 | Static-CrossColumn-ALP | Native-C++ | 841458 | 1.159 | 55.205 | 185.78 | 12.85 | 811.01 | 81.10 | 5.346 |
-| ETTm2 | M2S-Uni-Router | Native-C++ | 502875 | 3.649 | 17.539 | 250.25 | 64.79 | 695.48 | 134.93 | 10.546 |
-| ETTm2 | M2S-MV-Fixed-ALP | Native-C++ | 1412634 | 1.299 | 49.269 | 220.78 | 10.80 | 2277.11 | 329.49 | 8.625 |
-| ETTm2 | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 653299 | 2.809 | 22.785 | 212.35 | 6.34 | 715.19 | 91.38 | 8.925 |
-| ETTm2 | M2S-MV-NoFallback | Native-C++ | 898890 | 2.041 | 31.351 | 206.24 | 2.54 | 698.69 | 45.79 | 9.083 |
-| ETTm2 | M2S-Full-CR | Native-C++ | 504413 | 3.638 | 17.593 | 238.05 | 11.04 | 853.16 | 125.00 | 9.135 |
-| ETTm2 | Static-CrossColumn-ALP | Native-C++ | 1557152 | 1.178 | 54.309 | 176.59 | 6.47 | 690.32 | 18.06 | 10.644 |
-| Weather | M2S-Uni-Router | Native-C++ | 1002163 | 5.493 | 11.651 | 181.59 | 5.42 | 3414.44 | 474.99 | 31.592 |
-| Weather | M2S-MV-Fixed-ALP | Native-C++ | 782058 | 7.039 | 9.092 | 206.09 | 1.76 | 1247.34 | 88.93 | 27.089 |
-| Weather | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 1436726 | 3.832 | 16.703 | 277.56 | 10.40 | 814.33 | 31.12 | 20.579 |
-| Weather | M2S-MV-NoFallback | Native-C++ | 775510 | 7.099 | 9.016 | 249.57 | 12.07 | 1270.03 | 25.63 | 22.517 |
-| Weather | M2S-Full-CR | Native-C++ | 766683 | 7.180 | 8.913 | 223.43 | 7.15 | 1352.31 | 72.89 | 25.046 |
-| Weather | Static-CrossColumn-ALP | Native-C++ | 821423 | 6.702 | 9.550 | 241.72 | 3.07 | 1245.91 | 41.50 | 23.677 |
-| ExchangeRate | M2S-Uni-Router | Native-C++ | 140782 | 3.450 | 18.553 | 146.76 | 7.65 | 2762.16 | 180.82 | 3.503 |
-| ExchangeRate | M2S-MV-Fixed-ALP | Native-C++ | 134993 | 3.597 | 17.790 | 152.64 | 14.34 | 1808.60 | 235.33 | 3.622 |
-| ExchangeRate | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 300322 | 1.617 | 39.579 | 298.06 | 4.76 | 1213.40 | 406.62 | 1.823 |
-| ExchangeRate | M2S-MV-NoFallback | Native-C++ | 121191 | 4.007 | 15.971 | 191.47 | 21.53 | 1440.78 | 53.70 | 2.680 |
-| ExchangeRate | M2S-Full-CR | Native-C++ | 135157 | 3.593 | 17.812 | 146.49 | 3.44 | 1887.28 | 275.17 | 3.425 |
-| ExchangeRate | Static-CrossColumn-ALP | Native-C++ | 124272 | 3.908 | 16.377 | 197.19 | 17.89 | 1544.11 | 95.24 | 2.670 |
-| NationalIllness | M2S-Uni-Router | Native-C++ | 22807 | 2.372 | 26.983 | 164.42 | 5.85 | 1476.50 | 179.63 | 0.343 |
-| NationalIllness | M2S-MV-Fixed-ALP | Native-C++ | 22240 | 2.432 | 26.312 | 162.93 | 18.46 | 937.02 | 36.14 | 0.372 |
-| NationalIllness | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 22380 | 2.417 | 26.477 | 184.58 | 40.48 | 776.83 | 172.83 | 0.358 |
-| NationalIllness | M2S-MV-NoFallback | Native-C++ | 22422 | 2.413 | 26.527 | 180.43 | 7.82 | 1145.06 | 188.11 | 0.317 |
-| NationalIllness | M2S-Full-CR | Native-C++ | 22240 | 2.432 | 26.312 | 162.08 | 10.53 | 1032.21 | 65.09 | 0.552 |
-| NationalIllness | Static-CrossColumn-ALP | Native-C++ | 20528 | 2.635 | 24.286 | 171.53 | 17.70 | 1233.32 | 98.81 | 0.395 |
-| Electricity | M2S-Uni-Router | Native-C++ | 5270895 | 5.987 | 10.690 | 176.04 | 3.13 | 1714.64 | 228.64 | 182.026 |
-| Electricity | M2S-MV-Fixed-ALP | Native-C++ | 5027081 | 6.277 | 10.196 | 181.61 | 4.28 | 1063.26 | 116.91 | 178.099 |
-| Electricity | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 5156986 | 6.119 | 10.459 | 255.24 | 12.15 | 795.83 | 29.10 | 126.895 |
-| Electricity | M2S-MV-NoFallback | Native-C++ | 5022599 | 6.283 | 10.187 | 236.32 | 8.13 | 960.68 | 68.56 | 138.061 |
-| Electricity | M2S-Full-CR | Native-C++ | 5016550 | 6.290 | 10.174 | 184.90 | 1.46 | 1070.24 | 56.51 | 177.319 |
-| Electricity | Static-CrossColumn-ALP | Native-C++ | 4993472 | 6.319 | 10.128 | 276.52 | 8.52 | 954.18 | 55.32 | 117.920 |
-| Traffic | M2S-Uni-Router | Native-C++ | 5634666 | 5.013 | 12.767 | 168.31 | 5.90 | 2653.29 | 1128.99 | 177.532 |
-| Traffic | M2S-MV-Fixed-ALP | Native-C++ | 4559245 | 6.195 | 10.330 | 164.58 | 6.32 | 748.78 | 51.62 | 178.664 |
-| Traffic | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 7331292 | 3.853 | 16.611 | 174.42 | 4.35 | 735.84 | 44.31 | 168.063 |
-| Traffic | M2S-MV-NoFallback | Native-C++ | 4594797 | 6.147 | 10.411 | 208.76 | 9.16 | 700.35 | 5.13 | 136.605 |
-| Traffic | M2S-Full-CR | Native-C++ | 4559245 | 6.195 | 10.330 | 161.07 | 4.91 | 752.71 | 27.20 | 180.306 |
-| Traffic | Static-CrossColumn-ALP | Native-C++ | 4627847 | 6.103 | 10.486 | 266.25 | 17.67 | 683.99 | 0.78 | 113.457 |
-| ElectricityLD | M2S-Uni-Router | Native-C++ | 4101324 | 7.390 | 8.660 | 507.37 | 5.41 | 1275.52 | 57.45 | 60.154 |
-| ElectricityLD | M2S-MV-Fixed-ALP | Native-C++ | 11125684 | 2.724 | 23.492 | 178.86 | 1.26 | 1812.33 | 154.82 | 175.755 |
-| ElectricityLD | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 9880024 | 3.068 | 20.862 | 376.38 | 14.24 | 921.68 | 9.19 | 85.946 |
-| ElectricityLD | M2S-MV-NoFallback | Native-C++ | 9351410 | 3.241 | 19.745 | 455.62 | 34.23 | 1088.08 | 47.67 | 72.885 |
-| ElectricityLD | M2S-Full-CR | Native-C++ | 4106666 | 7.381 | 8.671 | 370.94 | 24.88 | 1227.08 | 103.67 | 83.896 |
-| ElectricityLD | Static-CrossColumn-ALP | Native-C++ | 10122428 | 2.994 | 21.373 | 198.64 | 7.65 | 1063.35 | 77.83 | 158.585 |
+| ETTh1 | M2S-Uni-Router | Native-C++ | 296720 | 3.288 | 19.467 | 228.20 | 47.09 | 838.67 | 70.37 | 5.033 |
+| ETTh1 | M2S-MV-Fixed-ALP | Native-C++ | 861066 | 1.133 | 56.491 | 237.26 | 8.92 | 2945.34 | 120.31 | 4.184 |
+| ETTh1 | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 477788 | 2.042 | 31.346 | 196.74 | 7.63 | 667.15 | 95.89 | 5.056 |
+| ETTh1 | M2S-MV-NoFallback | Native-C++ | 488654 | 1.996 | 32.059 | 164.00 | 2.11 | 809.39 | 60.47 | 6.874 |
+| ETTh1 | M2S-Full-CR | Native-C++ | 296720 | 3.288 | 19.467 | 169.10 | 3.50 | 615.43 | 105.13 | 6.485 |
+| ETTh1 | Static-CrossColumn-ALP | Native-C++ | 861066 | 1.133 | 56.491 | 294.72 | 4.81 | 2760.23 | 48.51 | 3.399 |
+| ETTm1 | M2S-Uni-Router | Native-C++ | 1090588 | 3.578 | 17.887 | 243.01 | 5.41 | 830.54 | 39.36 | 16.412 |
+| ETTm1 | M2S-MV-Fixed-ALP | Native-C++ | 3421281 | 1.141 | 56.114 | 237.80 | 3.00 | 2413.86 | 45.01 | 17.495 |
+| ETTm1 | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 1815678 | 2.149 | 29.780 | 200.43 | 15.92 | 670.40 | 34.12 | 21.115 |
+| ETTm1 | M2S-MV-NoFallback | Native-C++ | 1901035 | 2.053 | 31.180 | 174.31 | 13.36 | 701.80 | 50.69 | 23.508 |
+| ETTm1 | M2S-Full-CR | Native-C++ | 1095981 | 3.560 | 17.976 | 217.97 | 8.63 | 828.59 | 22.96 | 18.339 |
+| ETTm1 | Static-CrossColumn-ALP | Native-C++ | 3426320 | 1.139 | 56.197 | 274.45 | 32.34 | 2224.36 | 75.79 | 15.670 |
+| AppliancesEnergy | M2S-Uni-Router | Native-C++ | 1536786 | 2.877 | 22.249 | 411.08 | 7.88 | 682.63 | 16.16 | 12.599 |
+| AppliancesEnergy | M2S-MV-Fixed-ALP | Native-C++ | 2575635 | 1.716 | 37.289 | 126.73 | 10.37 | 2435.80 | 561.73 | 37.329 |
+| AppliancesEnergy | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 1693292 | 2.611 | 24.515 | 157.12 | 34.89 | 715.43 | 207.01 | 30.842 |
+| AppliancesEnergy | M2S-MV-NoFallback | Native-C++ | 2019187 | 2.189 | 29.233 | 232.38 | 23.81 | 607.28 | 132.13 | 21.688 |
+| AppliancesEnergy | M2S-Full-CR | Native-C++ | 1420208 | 3.113 | 20.561 | 298.01 | 6.16 | 735.80 | 8.75 | 15.730 |
+| AppliancesEnergy | Static-CrossColumn-ALP | Native-C++ | 2875227 | 1.537 | 41.626 | 162.23 | 9.65 | 1270.87 | 134.56 | 27.928 |
+| AirQualityUCI | M2S-Uni-Router | Native-C++ | 187059 | 5.202 | 12.302 | 156.81 | 36.12 | 2738.24 | 36.43 | 7.673 |
+| AirQualityUCI | M2S-MV-Fixed-ALP | Native-C++ | 168325 | 5.781 | 11.070 | 165.97 | 22.50 | 1021.99 | 197.14 | 6.771 |
+| AirQualityUCI | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 199191 | 4.885 | 13.100 | 285.95 | 3.84 | 909.15 | 64.52 | 4.647 |
+| AirQualityUCI | M2S-MV-NoFallback | Native-C++ | 159343 | 6.107 | 10.480 | 222.69 | 42.05 | 1098.57 | 416.74 | 5.627 |
+| AirQualityUCI | M2S-Full-CR | Native-C++ | 166471 | 5.846 | 10.948 | 155.14 | 61.16 | 771.88 | 580.93 | 8.029 |
+| AirQualityUCI | Static-CrossColumn-ALP | Native-C++ | 162449 | 5.990 | 10.684 | 223.21 | 30.94 | 1192.66 | 181.11 | 6.193 |
+| BeijingAirQuality | M2S-Uni-Router | Native-C++ | 454933 | 6.783 | 9.436 | 174.88 | 19.44 | 1795.27 | 257.08 | 20.659 |
+| BeijingAirQuality | M2S-MV-Fixed-ALP | Native-C++ | 499016 | 6.183 | 10.350 | 142.25 | 5.71 | 1457.63 | 390.82 | 22.779 |
+| BeijingAirQuality | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 530791 | 5.813 | 11.009 | 219.73 | 100.76 | 646.31 | 112.14 | 15.777 |
+| BeijingAirQuality | M2S-MV-NoFallback | Native-C++ | 484624 | 6.367 | 10.052 | 155.51 | 8.86 | 1279.53 | 305.36 | 22.781 |
+| BeijingAirQuality | M2S-Full-CR | Native-C++ | 446347 | 6.913 | 9.258 | 193.05 | 35.85 | 1339.22 | 298.63 | 20.789 |
+| BeijingAirQuality | Static-CrossColumn-ALP | Native-C++ | 500647 | 6.163 | 10.384 | 167.07 | 33.37 | 1102.90 | 752.82 | 22.390 |
+| JenaClimate | M2S-Uni-Router | Native-C++ | 8473980 | 5.558 | 11.514 | 145.11 | 13.83 | 2194.82 | 134.80 | 336.096 |
+| JenaClimate | M2S-MV-Fixed-ALP | Native-C++ | 6348114 | 7.420 | 8.626 | 214.81 | 1.61 | 941.63 | 98.57 | 238.976 |
+| JenaClimate | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 12932846 | 3.642 | 17.573 | 220.30 | 39.14 | 624.90 | 91.96 | 226.020 |
+| JenaClimate | M2S-MV-NoFallback | Native-C++ | 6488925 | 7.259 | 8.817 | 212.02 | 28.57 | 943.41 | 105.01 | 232.725 |
+| JenaClimate | M2S-Full-CR | Native-C++ | 6348114 | 7.420 | 8.626 | 203.41 | 16.75 | 838.04 | 111.01 | 270.676 |
+| JenaClimate | Static-CrossColumn-ALP | Native-C++ | 6854262 | 6.872 | 9.313 | 226.10 | 11.76 | 905.87 | 128.42 | 225.112 |
+| SyntheticDrift | M2S-Uni-Router | Native-C++ | 1118207 | 1.875 | 34.125 | 192.39 | 40.20 | 1675.17 | 652.74 | 16.140 |
+| SyntheticDrift | M2S-MV-Fixed-ALP | Native-C++ | 980884 | 2.138 | 29.934 | 170.33 | 12.94 | 1464.97 | 44.44 | 18.106 |
+| SyntheticDrift | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 1211316 | 1.731 | 36.966 | 172.82 | 39.88 | 640.41 | 212.53 | 20.560 |
+| SyntheticDrift | M2S-MV-NoFallback | Native-C++ | 991575 | 2.115 | 30.260 | 195.07 | 22.48 | 1061.37 | 271.61 | 11.718 |
+| SyntheticDrift | M2S-Full-CR | Native-C++ | 997240 | 2.103 | 30.433 | 129.30 | 53.89 | 1281.06 | 139.73 | 16.769 |
+| SyntheticDrift | Static-CrossColumn-ALP | Native-C++ | 1349889 | 1.554 | 41.195 | 190.38 | 52.07 | 412.02 | 146.83 | 14.414 |
+| ETTh2 | M2S-Uni-Router | Native-C++ | 302478 | 3.225 | 19.844 | 170.73 | 3.45 | 757.60 | 146.14 | 6.163 |
+| ETTh2 | M2S-MV-Fixed-ALP | Native-C++ | 781391 | 1.248 | 51.264 | 199.80 | 2.82 | 2054.43 | 176.66 | 6.392 |
+| ETTh2 | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 415692 | 2.347 | 27.272 | 167.37 | 52.10 | 656.04 | 84.84 | 8.072 |
+| ETTh2 | M2S-MV-NoFallback | Native-C++ | 520742 | 1.873 | 34.164 | 136.02 | 32.90 | 571.79 | 60.16 | 7.778 |
+| ETTh2 | M2S-Full-CR | Native-C++ | 309693 | 3.150 | 20.318 | 192.21 | 25.30 | 746.36 | 246.89 | 7.063 |
+| ETTh2 | Static-CrossColumn-ALP | Native-C++ | 841458 | 1.159 | 55.205 | 159.62 | 30.19 | 853.99 | 234.88 | 6.339 |
+| ETTm2 | M2S-Uni-Router | Native-C++ | 1038873 | 3.756 | 17.039 | 247.85 | 29.19 | 693.23 | 152.89 | 18.237 |
+| ETTm2 | M2S-MV-Fixed-ALP | Native-C++ | 3033599 | 1.286 | 49.756 | 214.08 | 15.40 | 2111.77 | 266.74 | 22.959 |
+| ETTm2 | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 1434314 | 2.721 | 23.525 | 193.66 | 19.60 | 674.59 | 136.56 | 22.939 |
+| ETTm2 | M2S-MV-NoFallback | Native-C++ | 1867494 | 2.089 | 30.630 | 177.27 | 14.38 | 554.35 | 103.17 | 24.344 |
+| ETTm2 | M2S-Full-CR | Native-C++ | 1058289 | 3.687 | 17.358 | 184.97 | 8.38 | 606.87 | 32.51 | 23.087 |
+| ETTm2 | Static-CrossColumn-ALP | Native-C++ | 3475799 | 1.123 | 57.008 | 165.23 | 51.32 | 589.00 | 72.39 | 34.643 |
+| Weather | M2S-Uni-Router | Native-C++ | 1605184 | 5.515 | 11.604 | 172.21 | 6.58 | 2765.22 | 144.06 | 55.234 |
+| Weather | M2S-MV-Fixed-ALP | Native-C++ | 1244951 | 7.111 | 9.000 | 190.98 | 18.76 | 1284.43 | 132.75 | 50.838 |
+| Weather | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 2271251 | 3.898 | 16.419 | 244.00 | 25.03 | 706.64 | 80.63 | 44.303 |
+| Weather | M2S-MV-NoFallback | Native-C++ | 1222705 | 7.240 | 8.839 | 239.28 | 27.42 | 1131.86 | 60.38 | 51.566 |
+| Weather | M2S-Full-CR | Native-C++ | 1218236 | 7.267 | 8.807 | 205.46 | 7.69 | 1279.70 | 175.93 | 46.646 |
+| Weather | Static-CrossColumn-ALP | Native-C++ | 1302535 | 6.797 | 9.416 | 211.64 | 2.33 | 1193.48 | 110.27 | 44.643 |
+| ExchangeRate | M2S-Uni-Router | Native-C++ | 140782 | 3.450 | 18.553 | 149.03 | 5.21 | 2617.86 | 403.08 | 4.041 |
+| ExchangeRate | M2S-MV-Fixed-ALP | Native-C++ | 134993 | 3.597 | 17.790 | 157.31 | 1.41 | 1835.01 | 72.19 | 3.541 |
+| ExchangeRate | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 300322 | 1.617 | 39.579 | 289.63 | 5.65 | 1186.74 | 96.56 | 1.744 |
+| ExchangeRate | M2S-MV-NoFallback | Native-C++ | 121191 | 4.007 | 15.971 | 199.83 | 4.02 | 1296.59 | 44.46 | 2.909 |
+| ExchangeRate | M2S-Full-CR | Native-C++ | 135157 | 3.593 | 17.812 | 152.33 | 2.29 | 1722.94 | 128.26 | 3.252 |
+| ExchangeRate | Static-CrossColumn-ALP | Native-C++ | 124272 | 3.908 | 16.377 | 193.65 | 16.03 | 1458.60 | 46.69 | 2.685 |
+| NationalIllness | M2S-Uni-Router | Native-C++ | 22807 | 2.372 | 26.983 | 164.70 | 9.19 | 1289.75 | 89.14 | 0.348 |
+| NationalIllness | M2S-MV-Fixed-ALP | Native-C++ | 22240 | 2.432 | 26.312 | 159.54 | 3.79 | 951.36 | 79.05 | 0.351 |
+| NationalIllness | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 22380 | 2.417 | 26.477 | 191.70 | 7.53 | 891.38 | 52.56 | 0.455 |
+| NationalIllness | M2S-MV-NoFallback | Native-C++ | 22422 | 2.413 | 26.527 | 173.82 | 6.52 | 1114.21 | 124.74 | 0.324 |
+| NationalIllness | M2S-Full-CR | Native-C++ | 22240 | 2.432 | 26.312 | 157.48 | 4.90 | 1000.93 | 49.97 | 0.355 |
+| NationalIllness | Static-CrossColumn-ALP | Native-C++ | 20528 | 2.635 | 24.286 | 173.30 | 2.95 | 1315.82 | 105.57 | 0.329 |
+| Electricity | M2S-Uni-Router | Native-C++ | 11392690 | 5.929 | 10.794 | 165.45 | 3.27 | 1778.53 | 168.35 | 415.041 |
+| Electricity | M2S-MV-Fixed-ALP | Native-C++ | 10800229 | 6.254 | 10.233 | 173.26 | 2.91 | 1012.97 | 166.58 | 398.773 |
+| Electricity | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 11006943 | 6.137 | 10.429 | 240.96 | 12.39 | 763.09 | 28.71 | 292.374 |
+| Electricity | M2S-MV-NoFallback | Native-C++ | 10735085 | 6.292 | 10.171 | 235.81 | 4.15 | 957.27 | 47.25 | 301.535 |
+| Electricity | M2S-Full-CR | Native-C++ | 10768201 | 6.273 | 10.202 | 174.67 | 2.88 | 981.96 | 31.72 | 389.728 |
+| Electricity | Static-CrossColumn-ALP | Native-C++ | 10751011 | 6.283 | 10.186 | 270.77 | 7.13 | 950.68 | 29.14 | 256.511 |
+| Traffic | M2S-Uni-Router | Native-C++ | 25014721 | 4.836 | 13.233 | 155.60 | 1.57 | 1520.02 | 142.76 | 820.844 |
+| Traffic | M2S-MV-Fixed-ALP | Native-C++ | 20771193 | 5.825 | 10.988 | 144.51 | 4.24 | 643.09 | 19.71 | 851.052 |
+| Traffic | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 32951037 | 3.672 | 17.431 | 160.97 | 4.56 | 573.43 | 105.63 | 788.651 |
+| Traffic | M2S-MV-NoFallback | Native-C++ | 20483488 | 5.906 | 10.836 | 205.85 | 6.22 | 617.78 | 41.83 | 608.022 |
+| Traffic | M2S-Full-CR | Native-C++ | 20449192 | 5.916 | 10.818 | 149.22 | 6.15 | 656.27 | 25.85 | 827.914 |
+| Traffic | Static-CrossColumn-ALP | Native-C++ | 20685469 | 5.849 | 10.943 | 258.73 | 10.12 | 619.31 | 13.83 | 484.520 |
+| ElectricityLD | M2S-Uni-Router | Native-C++ | 95066963 | 4.367 | 14.655 | 284.37 | 11.72 | 844.13 | 143.64 | 1555.007 |
+| ElectricityLD | M2S-MV-Fixed-ALP | Native-C++ | 287096990 | 1.446 | 44.258 | 166.72 | 21.11 | 1097.36 | 225.50 | 3213.866 |
+| ElectricityLD | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 245973561 | 1.688 | 37.919 | 168.04 | 33.54 | 574.52 | 106.22 | 2808.221 |
+| ElectricityLD | M2S-MV-NoFallback | Native-C++ | 222562999 | 1.865 | 34.310 | 245.43 | 18.16 | 653.81 | 92.07 | 1962.931 |
+| ElectricityLD | M2S-Full-CR | Native-C++ | 95267384 | 4.358 | 14.686 | 202.18 | 42.30 | 762.47 | 191.68 | 2427.117 |
+| ElectricityLD | Static-CrossColumn-ALP | Native-C++ | 273966903 | 1.515 | 42.234 | 202.69 | 24.26 | 758.19 | 65.10 | 2328.346 |
+| UCIHydraulic | M2S-Uni-Router | Native-C++ | 3088051 | 5.827 | 10.984 | 172.63 | 3.26 | 2249.35 | 47.81 | 108.134 |
+| UCIHydraulic | M2S-MV-Fixed-ALP | Native-C++ | 2931104 | 6.139 | 10.426 | 181.17 | 8.79 | 1583.34 | 16.40 | 103.665 |
+| UCIHydraulic | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 8034035 | 2.240 | 28.577 | 228.89 | 2.91 | 748.74 | 49.34 | 90.810 |
+| UCIHydraulic | M2S-MV-NoFallback | Native-C++ | 2816024 | 6.389 | 10.017 | 232.62 | 3.85 | 1200.75 | 48.67 | 79.172 |
+| UCIHydraulic | M2S-Full-CR | Native-C++ | 2847019 | 6.320 | 10.127 | 189.74 | 5.37 | 1337.52 | 109.75 | 98.112 |
+| UCIHydraulic | Static-CrossColumn-ALP | Native-C++ | 2784062 | 6.463 | 9.903 | 272.16 | 15.33 | 1016.99 | 15.63 | 69.459 |
+| UCIGasDrift | M2S-Uni-Router | Native-C++ | 6961303 | 2.046 | 31.278 | 154.49 | 2.33 | 327.39 | 15.49 | 93.163 |
+| UCIGasDrift | M2S-MV-Fixed-ALP | Native-C++ | 5319346 | 2.678 | 23.901 | 180.66 | 9.08 | 1002.63 | 19.42 | 81.996 |
+| UCIGasDrift | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 5865031 | 2.429 | 26.353 | 193.90 | 7.02 | 921.40 | 51.18 | 76.395 |
+| UCIGasDrift | M2S-MV-NoFallback | Native-C++ | 5354270 | 2.660 | 24.058 | 247.58 | 0.84 | 961.03 | 79.83 | 68.545 |
+| UCIGasDrift | M2S-Full-CR | Native-C++ | 5323032 | 2.676 | 23.917 | 180.78 | 6.00 | 940.72 | 67.12 | 84.215 |
+| UCIGasDrift | Static-CrossColumn-ALP | Native-C++ | 5388155 | 2.644 | 24.210 | 269.83 | 4.84 | 1007.71 | 25.68 | 53.815 |
+| UCIHARInertial | M2S-Uni-Router | Native-C++ | 23077646 | 2.056 | 31.122 | 149.33 | 2.73 | 604.67 | 7.25 | 321.156 |
+| UCIHARInertial | M2S-MV-Fixed-ALP | Native-C++ | 22181286 | 2.140 | 29.913 | 153.07 | 3.20 | 1386.71 | 166.79 | 317.143 |
+| UCIHARInertial | M2S-MV-Fixed-ShuffleZstd | Native-C++ | 36160782 | 1.312 | 48.765 | 254.74 | 12.26 | 1038.40 | 120.19 | 199.920 |
+| UCIHARInertial | M2S-MV-NoFallback | Native-C++ | 22204391 | 2.137 | 29.944 | 161.37 | 3.63 | 619.13 | 39.49 | 302.181 |
+| UCIHARInertial | M2S-Full-CR | Native-C++ | 22449858 | 2.114 | 30.275 | 145.77 | 3.60 | 477.63 | 28.60 | 337.934 |
+| UCIHARInertial | Static-CrossColumn-ALP | Native-C++ | 22601007 | 2.100 | 30.479 | 199.19 | 5.66 | 1003.99 | 107.44 | 248.840 |
 
-IEEE-754 uint64 verification passed for 390 dataset-method pairs and 7,202 chunks per round. The ablation table reuses M2S-CR and Static-CrossColumn-ALP measurements.
+IEEE-754 uint64 verification passed for 468 dataset-method pairs and 44,096 chunks per round. The ablation table reuses M2S-CR and Static-CrossColumn-ALP measurements.

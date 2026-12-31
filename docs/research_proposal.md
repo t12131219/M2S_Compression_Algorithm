@@ -85,7 +85,7 @@ Self-Describing Lossless Bitstream (Chunk Header + Channel Payloads)
 #### (3) 工况漂移检测与自动退化机制（Drift-Aware Hysteresis Fallback）
 边缘设备常发生传感器故障、切换运行工况或突发阶跃导致通道失相关。M2S-Compress 在 Chunk 级执行两层门控：
 - **第一层（相关性门控）**：抽样 $|r_{p,c}| < \tau_{\text{corr}}$ 时直接跳过残差计算，零额外开销退化为单通道。
-- **第二层（残差增益滞回门控）**：仅在抽样残差的预计净节省字节显著高于单通道草图基线（带滞回阈值 $\delta$ 并计入预测器元数据开销）时才启用跨通道模式；否则自动回退为单通道（经验性退化保护，将负收益跨列边压低至 `5.06%`）。
+- **第二层（残差增益滞回门控）**：仅在抽样残差的预计净节省字节显著高于单通道草图基线（带滞回阈值 $\delta$ 并计入预测器元数据开销）时才启用跨通道模式；否则自动回退为单通道（负收益边按原生 v4 同封装 Oracle 统计，见发布结果）。
 
 ---
 
@@ -148,7 +148,7 @@ $$\mathcal{L}(a \mid \mathbf{f}_k, B) = T_{\text{enc}}(a) + \frac{S_{\text{comp}
 
 - **投 VLDB / SIGMOD / ICDE（数据库系统向）**：
   - 强调与列存/TSDB（如 Apache IoTDB、DuckDB、Parquet）的 Chunk/RowGroup 布局融合；
-  - 重点突出 **Bounded-Depth Anchor Forest** 带来的**有界单列解码列数（$\le D+1$，配合 `M2S\x04` $O(1)$ 列偏移目录支持整列选择性扫描与 `Q1–Q7` 算子级评测）**、**1–16 核无 GIL 并发扩展**以及在 **15 个多变量基准 + 36 个单变量 Chimp/Elf/ALP 集合 + 4 个真实 `SDRBench` 双精度数据集** 上的全量压测。
+  - 重点突出 **Bounded-Depth Anchor Forest** 带来的**有界单列解码列数（$\le D+1$，配合 `M2S\x04` $O(1)$ 列偏移目录支持整列选择性扫描与 `Q1–Q7` 算子级评测）**、**1–16 核无 GIL 并发扩展**以及在 **18 个多变量基准 + 36 个单变量 Chimp/Elf/ALP 集合 + 4 个真实 `SDRBench` 双精度数据集** 上的全量压测。
 - **投 IEEE IoT-J / TPDS / TKDE（边缘计算与数据挖掘向）**：
   - 强调真实边缘异构硬件（如 Raspberry Pi / ARM Cortex-A / Jetson CPU）上的能耗（Joules/MB）与实时带宽波动（4G/5G/LoRa trace）下的在线 Bandit 路由收敛性证明（Regret Bound）。
 
@@ -157,8 +157,15 @@ $$\mathcal{L}(a \mid \mathbf{f}_k, B) = T_{\text{enc}}(a) + \frac{S_{\text{comp}
 
 <!-- wave3-results:start -->
 
-15 个数据集的主基准采用 1 次预热和 5 次随机顺序计时。
-M2S-CR 的原生路由耗时为 0.242 μs/实际路由列，汇总编码吞吐为 212.78 MB/s。
+18 个未截断数据集（760.21 MB）的主基准采用 1 次预热和 5 次随机顺序计时。
+所有主基准轮次均按 IEEE-754 uint64 比较。静态 1、10、100 Mbps 的 E2E 使用每轮编码耗时与该轮发送耗时之和的中位数。
+M2S-CR achieved **4.4460× Macro CR**, **4.4556× Pooled CR**, **17.1056 mean bpv**, **183.38 MB/s equal-weight encode**, **184.01 MB/s pooled encode**, **940.19 MB/s equal-weight decode** and **749.50 MB/s pooled decode**. Native routing took **0.303 μs/routed-column** across univariate codec routes, excluding MV and Constant/RLE frames. Traffic encoded at **149.22 MB/s** with graph construction at **38.67%** of median encode time.
+The [Sprint diagnostic](../results/sprint_batch_2.md) found 900 negative-gain MV edges out of 25,768 (3.49%) against the native v4 oracle, wasting 316,338 bytes.
+15 种文件格式涵盖 Parquet、Blosc2、FPZIP-2D、整文件压缩以及 M2S/单变量列式布局。
+五个非平铺真实数据集的冷盘 pread 比较使用对等索引和每集 20 个随机 Q5 谓词。模型同时报告 1T、16T 交叉点及全局最短延迟。
+同输入消融覆盖 Top-8/16/32/Full、森林复用、原生路由和 24,576 行 Electricity 上不同块长的 warm-start。
+复现步骤包括第三方依赖获取、主数据及 SDRBench 获取、22 个规范化数组的哈希校验。详见 [环境清单](../configs/environment_manifest.json) 和 [数据集清单](../configs/dataset_manifest.json)。
+M2S-CR 的原生路由耗时为 0.303 μs/实际路由列，汇总编码吞吐为 184.01 MB/s。
 统一 N=1024 时，Electricity 的 1T→16T 编码压缩率变化为 -0.029%。
 Q1–Q7 的无界对照使用 max_depth=0。SCAN、Point、Slice 与 Decode 进行按位校验，SUM 和 FilterSUM 使用 allclose(atol=1e-9, rtol=1e-11, equal_nan=True)。TSC ticks 来自校准后的 __rdtsc()。M2S v5 的 Zone-Map 支持整块裁剪，v4 的过滤聚合可在计算谓词后跳过目标列。完整数据及复现入口见 [README](../README.md)。
 
