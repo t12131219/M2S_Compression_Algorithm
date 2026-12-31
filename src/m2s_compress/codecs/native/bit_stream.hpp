@@ -48,6 +48,31 @@ public:
         const auto* bytes = static_cast<const uint8_t*>(source);
         data.insert(data.end(), bytes, bytes + count);
     }
+    // LSB-first words preserve the existing bitstream, including unaligned headers.
+    template<class Next>
+    void put_words(size_t n, unsigned width, Next next) {
+        if (!width) return;
+        const size_t start = data.size() - (used != 0);
+        const size_t bits = used + n * width;
+        data.resize(start + (bits + 63) / 64 * 8, 0);
+        uint8_t* dest = data.data() + start;
+        U current = used ? *dest : 0;
+        unsigned shift = used;
+        for (size_t i = 0; i < n; ++i) {
+            U word = next(i);
+            current |= word << shift;
+            unsigned end = shift + width;
+            if (end >= 64) {
+                std::memcpy(dest, &current, 8);
+                dest += 8;
+                current = end == 64 ? 0 : word >> (64 - shift);
+            }
+            shift = end & 63;
+        }
+        if (shift) std::memcpy(dest, &current, 8);
+        data.resize(start + (bits + 7) / 8);
+        used = bits & 7;
+    }
     template<bool msb = false>
     void put(U word, unsigned count) {
         require(count <= 64);
@@ -92,6 +117,40 @@ public:
         }
         return word;
     }
+    template<class Emit>
+    void get_words(size_t n, unsigned width, Emit emit) {
+        if (!width) {
+            for (size_t i = 0; i < n; ++i) emit(i, U(0));
+            return;
+        }
+        size_t bits = used + n * width;
+        size_t bytes = (bits + 7) / 8;
+        require(bytes <= size - pos);
+        const uint8_t* start = data + pos;
+        auto load = [&](size_t offset) {
+            U word = 0;
+            if (offset < bytes) std::memcpy(&word, start + offset, std::min(size_t(8), bytes - offset));
+            return word;
+        };
+        U current = load(0);
+        size_t offset = 8;
+        unsigned shift = used;
+        U keep = mask(width);
+        for (size_t i = 0; i < n; ++i) {
+            U word = current >> shift;
+            unsigned end = shift + width;
+            if (end >= 64) {
+                current = load(offset);
+                offset += 8;
+                if (end > 64) word |= current << (64 - shift);
+            }
+            emit(i, word & keep);
+            shift = end & 63;
+        }
+        pos += bits / 8;
+        used = bits & 7;
+    }
+    size_t remaining_bytes() const { return size - pos; }
     void get_bytes(void* target, size_t count) {
         require(!used && count <= size - pos);
         if (count) std::memcpy(target, data + pos, count);
@@ -121,7 +180,7 @@ inline std::vector<I> unpack_for(BitReader& in, size_t n) {
     U base = in.get(64);
     unsigned w = in.get(7);
     require(w <= 64);
-    for (I& word : result) word = signed_word(base + in.get(w));
+    in.get_words(n, w, [&](size_t i, U word) { result[i] = signed_word(base + word); });
     return result;
 }
 

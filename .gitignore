@@ -33,3 +33,5 @@ dist/
 *.part
 .vscode/
 .idea/
+
+/src/m2s_compress/codecs/native/.fpzip_build/

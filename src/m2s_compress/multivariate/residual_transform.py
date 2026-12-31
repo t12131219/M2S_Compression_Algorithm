@@ -12,11 +12,11 @@ def select_path(anchor_fit, target_fit, min_fit=0.85):
     return PATH_A if min(anchor_fit, target_fit) >= min_fit else PATH_B
 
 
-def encode_residual(anchor, target, path=None):
+def encode_residual(anchor, target, path=None, *, allow_zstd_residual=True):
     if path is None:
         path = select_path(decimal_fit(strided_sketch(anchor))[0], decimal_fit(strided_sketch(target))[0])
-    return path, _ENCODERS[path](anchor, target)
+    return path, _ENCODERS[path](anchor, target, allow_zstd_residual=allow_zstd_residual)
 
 
-def decode_residual(anchor, payload, path):
-    return _DECODERS[path](anchor, payload)
+def decode_residual(anchor, payload, path, *, legacy=False):
+    return _DECODERS[path](anchor, payload, legacy=legacy)

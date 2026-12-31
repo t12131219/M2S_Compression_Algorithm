@@ -4,14 +4,11 @@
 #include <cstdio>
 #include <fpzip.h>
 #include <memory>
-#include <mutex>
 
 namespace m2s::fpzip {
 using Reader = std::unique_ptr<FPZ, decltype(&fpzip_read_close)>;
 using Writer = std::unique_ptr<FPZ, decltype(&fpzip_write_close)>;
 
-// Upstream resets a shared fpzip_errno even on successful calls.
-inline std::mutex api_mutex;
 constexpr size_t max_count = (1u << 29) - 2;  // Keep upstream Front dimensions in range.
 
 inline bool read_header(FPZ* stream, size_t n) {
@@ -29,7 +26,6 @@ inline void fpzip_encode(BitWriter& out, const U* input, size_t n) {
         std::memcpy(values.data(), input, raw_size);
         out.data.resize(raw_size + 65);
         auto* buffer = out.data.data() + 1;
-        std::lock_guard<std::mutex> lock(api_mutex);
         Writer stream(fpzip_write_to_buffer(buffer, out.data.size() - 1), fpzip_write_close);
         if (stream) {
             stream->type = FPZIP_TYPE_DOUBLE;
@@ -63,7 +59,6 @@ inline void fpzip_decode(const uint8_t* input, size_t length, U* output, size_t 
         fmemopen(const_cast<uint8_t*>(input + 1), length - 1, "rb"), fclose);
     require(bool(file));
     std::vector<double> values(n);
-    std::lock_guard<std::mutex> lock(api_mutex);
     Reader stream(fpzip_read_from_file(file.get()), fpzip_read_close);
     require(read_header(stream.get(), n));
     require(fpzip_read(stream.get(), values.data()) == length - 1);

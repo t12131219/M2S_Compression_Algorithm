@@ -48,49 +48,57 @@ def decimal_fit(sample):
     return best_hits / max(1, sample.size), best_exp
 
 
-def first_difference_width(sample, fit_rate, exponent):
-    if sample.size < 2:
+def first_difference_width(sample, fit_rate, exponent, following=None):
+    if following is None:
+        sample, following = sample[:-1], sample[1:]
+    if not sample.size:
         return 0
     if fit_rate == 1:
-        scaled = np.rint(sample * _POWERS[exponent]).astype(np.int64)
-        diffs = np.diff(scaled)
-        max_abs = int(np.max(np.abs(diffs)))
-        return min(64, (2 * max_abs).bit_length()) if max_abs else 0
-    raw = sample.view(np.uint64)
+        pair_values = np.concatenate((sample, following))
+        raw = pair_values.view(np.uint64)
+        exponent_bits = (raw >> 52) & 2047
+        eligible = (exponent_bits != 2047) & ((exponent_bits != 0) | (raw == 0))
+        with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+            scale = _POWERS[exponent]
+            integers = np.rint(pair_values * scale)
+            rebuilt = integers / scale
+        if (eligible & (integers >= -2.0**63) & (integers < 2.0**63)
+                & (rebuilt.view(np.uint64) == raw)).all():
+            left, right = np.split(integers.astype(np.int64), 2)
+            return min(64, (2 * max(abs(int(b) - int(a)) for a, b in zip(left, right))).bit_length())
     sign_mask = np.uint64(_SIGN)
     full_mask = np.uint64(_MASK)
-    ordered = np.where((raw & sign_mask) == 0, raw ^ sign_mask, raw ^ full_mask)
-    diffs = np.diff(ordered).astype(np.int64)
+
+    def ordered(values):
+        raw = values.view(np.uint64)
+        return np.where((raw & sign_mask) == 0, raw ^ sign_mask, raw ^ full_mask)
+
+    diffs = (ordered(following) - ordered(sample)).view(np.int64)
     zz = (diffs.astype(np.uint64) << np.uint64(1)) ^ (diffs >> np.int64(63)).astype(np.uint64)
-    max_zz = int(np.max(zz))
-    return max_zz.bit_length() if max_zz else 0
+    return int(np.max(zz)).bit_length()
 
 
 def extract_features(values, *, sampled=False):
-    sample = np.ascontiguousarray(values if sampled else strided_sketch(values), dtype=np.float64)
+    values = np.asarray(values, dtype=np.float64)
+    sample = np.ascontiguousarray(values if sampled else strided_sketch(values))
     if not sample.size:
         return Features(0., 0, 0., 0., 0., 0.)
-    raw = sample.view(np.uint64)
-    pairs = raw[:-1] ^ raw[1:]
-    repeat = float(np.mean(pairs == 0)) if pairs.size else 0.
-    if pairs.size:
-        # Vectorized approximate leading-zero ratio via float64 exponent of uint64 pairs
-        nonzero = pairs[pairs > 0]
-        if nonzero.size:
-            # Exact bit length for uint64 using numpy frexp on float64 is accurate up to 53 bits;
-            # compute exact bit_length cleanly on the tiny <=63-element nonzero array.
-            lz_sum = int(pairs.size - nonzero.size) * 64 + sum(64 - int(w).bit_length() for w in nonzero.tolist())
-            lz = lz_sum / (64.0 * pairs.size)
-        else:
-            lz = 1.0
+    if sampled:
+        left, right = sample[:-1], sample[1:]
     else:
-        lz = 0.0
+        count = min(len(values) - 1, SKETCH_SIZE)
+        span = len(values) - 1
+        offsets = (np.arange(count) * span + span // 2) // max(1, count)
+        left, right = values[offsets], values[offsets + 1]
+    pairs = left.view(np.uint64) ^ right.view(np.uint64)
+    repeat = float(np.mean(pairs == 0)) if pairs.size else 0.
+    lz = sum(64 - int(word).bit_length() for word in pairs) / (64. * pairs.size) if pairs.size else 0.
     fit, exponent = decimal_fit(sample)
     counts = np.bincount(sample.view(np.uint8), minlength=256)
     nz_counts = counts[counts > 0]
     probabilities = nz_counts / (8.0 * sample.size)
     entropy = float(-np.sum(probabilities * np.log2(probabilities)))
-    return Features(fit, exponent, repeat, lz, first_difference_width(sample, fit, exponent), entropy)
+    return Features(fit, exponent, repeat, lz, first_difference_width(left, fit, exponent, right), entropy)
 
 
 def extract_chunk_features(chunk):

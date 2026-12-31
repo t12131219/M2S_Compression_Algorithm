@@ -40,10 +40,11 @@ def pearson_matrix(sketch):
     return result
 
 
-def _residual_cost(sketch, anchor, target, path, rows):
-    _, payload = encode_residual(sketch[:, anchor], sketch[:, target], path)
-    # The affine coefficients and FOR base/width are fixed per chunk.
-    header_bits = 128 + 64 + 7
+def _residual_cost(sketch, anchor, target, path, rows, allow_zstd_residual):
+    _, payload = encode_residual(sketch[:, anchor], sketch[:, target], path,
+                                 allow_zstd_residual=allow_zstd_residual)
+    # The affine coefficients, mode, and first FOR header are fixed per chunk.
+    header_bits = 128 + 8 + 64 + 7
     if path == PATH_A:
         header_bits += 8 + (len(sketch) - 1).bit_length() + 1
     data_bits = max(0, len(payload) * 8 - header_bits)
@@ -52,7 +53,7 @@ def _residual_cost(sketch, anchor, target, path, rows):
 
 def build_correlation_graph(chunk, corr_threshold=0.75, delta=0.03, *,
                             enable_fallback=True, previous_parents=None,
-                            sketch=None, features=None, max_depth=1):
+                            sketch=None, features=None, max_depth=1, allow_zstd_residual=True):
     """Return a parent index for each non-root, with 0 or None allowing unlimited depth."""
     max_depth = normalize_max_depth(max_depth)
     rows, columns = chunk.shape
@@ -65,7 +66,7 @@ def build_correlation_graph(chunk, corr_threshold=0.75, delta=0.03, *,
         return build_corr_forest_native(
             np.asarray(chunk, dtype=np.float64), corr_threshold, delta,
             enable_fallback=enable_fallback, previous_parents=previous_parents, features=features,
-            max_depth=max_depth,
+            max_depth=max_depth, allow_zstd_residual=allow_zstd_residual,
         )
     if isinstance(features, np.ndarray):
         # Explicit sketches retain the Python reference path and accept batch features.
@@ -79,21 +80,29 @@ def build_correlation_graph(chunk, corr_threshold=0.75, delta=0.03, *,
     # Score complete stars before assigning channels to a center.
     neighbors = [set(np.flatnonzero(eligible[anchor])) for anchor in range(columns)]
     if enable_fallback:
+        baselines = []
+        for j, feature in enumerate(features):
+            discount = .85 if feature.decimal_fit_rate >= .85 or feature.byte_entropy < 4.5 else 1.
+            baseline = min(feature.diff_bitwidth, feature.byte_entropy * 8. * discount)
+            if feature.decimal_fit_rate == 1.:
+                integers = np.rint(sketch[:, j] * (10. ** feature.est_decimal_exp))
+                if np.isfinite(integers).all():
+                    baseline = min(baseline, (int(integers.max()) - int(integers.min())).bit_length())
+            baselines.append(0. if feature.repeat_rate >= 0.70 else baseline)
         for anchor, targets in enumerate(neighbors):
             for target in tuple(targets):
-                feat_t = features[target]
-                # Compare against both temporal 1st-diff width and byte-level entropy bound
-                # (prevents activating MV residuals when univariate Zstd/ALP already packs tightly)
-                ent_bits = feat_t.byte_entropy * 8.0 * 0.85
-                baseline = min(feat_t.diff_bitwidth, ent_bits) if feat_t.diff_bitwidth > 0 else 0.0
-                if feat_t.decimal_fit_rate >= 0.95:
-                    # Decimal-friendly channel: ALP encodes roughly in range-width bits
-                    baseline = min(baseline, feat_t.diff_bitwidth)
+                baseline = baselines[target]
+                if not baseline:
+                    targets.remove(target)
+                    continue
                 retained = previous_parents is not None and previous_parents[target] == anchor
                 margin = delta if previous_parents is None or retained else min(1., 1.5 * delta)
-                path = select_path(features[anchor].decimal_fit_rate, feat_t.decimal_fit_rate)
-                if not baseline or _residual_cost(sketch, anchor, target, path, rows) >= baseline * (1. - margin):
+                path = select_path(features[anchor].decimal_fit_rate, features[target].decimal_fit_rate)
+                gain = baseline - _residual_cost(sketch, anchor, target, path, rows, allow_zstd_residual)
+                if gain <= baseline * margin:
                     targets.remove(target)
+                else:
+                    weights[anchor, target] = gain
 
     if max_depth != 1:
         eligible_weights = np.zeros_like(weights)

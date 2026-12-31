@@ -2,6 +2,7 @@
 
 #include "mv_residual.hpp"
 #include <array>
+#include <functional>
 #include <immintrin.h>
 #include <list>
 #include <numeric>
@@ -17,9 +18,21 @@ inline size_t sketch_row(size_t i, size_t rows, size_t count) {
     return i * (rows / count) + i * (rows % count) / count;
 }
 
+inline bool sketch_scaled(U raw, unsigned e, I& integer) {
+    if (!decimal_input(raw)) return false;
+    double rounded = _mm_cvtsd_f64(_mm_round_sd(
+        _mm_setzero_pd(), _mm_set_sd(value(raw) * powers[e]),
+        _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC));
+    if (!(rounded >= -0x1p63 && rounded < 0x1p63) || bits(rounded / powers[e]) != raw)
+        return false;
+    integer = I(rounded);
+    return true;
+}
+
 inline void extract_chunk_features(const double* chunk, size_t rows, size_t cols, double* out) {
     const size_t count = std::min(rows, sketch_size);
     if (!cols) return;
+    const size_t pair_count = rows ? std::min(rows - 1, sketch_size) : 0;
     std::array<double, 8 * sketch_size + 1> entropy_terms;
     entropy_terms[0] = 0;
     for (size_t hits = 1; hits <= 8 * count; ++hits) {
@@ -29,65 +42,66 @@ inline void extract_chunk_features(const double* chunk, size_t rows, size_t cols
     // Process nearby channels together so each selected row supplies whole cache lines.
     constexpr size_t block_size = 16;
     for (size_t start = 0; start < cols; start += block_size) {
-        U samples[block_size][sketch_size];
+        U samples[block_size][sketch_size], left[block_size][sketch_size], right[block_size][sketch_size];
         size_t block = std::min(block_size, cols - start);
         for (size_t i = 0; i < count; ++i) {
             const double* row = chunk + sketch_row(i, rows, count) * cols + start;
             for (size_t j = 0; j < block; ++j) samples[j][i] = bits(row[j]);
         }
-        for (size_t j = 0; j < block; ++j) {
-            const U* sample = samples[j];
-            unsigned counts[256]{};
-            size_t repeats = 0, zeros = 0;
-            U raw_diff = 0;
-            for (size_t i = 0; i < count; ++i) {
-                U raw = sample[i];
-                for (unsigned byte = 0; byte < 64; byte += 8) ++counts[(raw >> byte) & 255];
-                if (i) {
-                    U pair = raw ^ sample[i - 1];
-                    repeats += pair == 0;
-                    zeros += leading(pair);
-                    raw_diff = std::max(raw_diff, zigzag(ordered(raw) - ordered(sample[i - 1])));
-                }
+        for (size_t i = 0; i < pair_count; ++i) {
+            // Sample the middle of each stratum in the adjacent-pair domain.
+            size_t span = rows - 1;
+            size_t k = i * (span / pair_count) + (i * (span % pair_count) + span / 2) / pair_count;
+            const double* row = chunk + k * cols + start;
+            for (size_t j = 0; j < block; ++j) {
+                left[j][i] = bits(row[j]);
+                right[j][i] = bits(row[cols + j]);
             }
+        }
+        for (size_t j = 0; j < block; ++j) {
+            unsigned counts[256]{};
+            for (size_t i = 0; i < count; ++i)
+                for (unsigned byte = 0; byte < 64; byte += 8)
+                    ++counts[(samples[j][i] >> byte) & 255];
 
             size_t best = 0;
             unsigned exponent = 0;
-            I integers[sketch_size];
             for (unsigned e = 0; e < 16 && best < count; ++e) {
                 size_t hits = 0;
                 for (size_t i = 0; i < count; ++i) {
-                    U raw = sample[i];
-                    if (!decimal_input(raw)) continue;
-                    double rounded = _mm_cvtsd_f64(_mm_round_sd(
-                        _mm_setzero_pd(), _mm_set_sd(value(raw) * powers[e]),
-                        _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC));
-                    // Scaled -0 compares by bits, just as in NumPy.
-                    if (rounded >= -0x1p63 && rounded < 0x1p63 &&
-                        bits(rounded / powers[e]) == raw) {
-                        ++hits;
-                        integers[i] = I(rounded);
-                    }
+                    I integer;
+                    hits += sketch_scaled(samples[j][i], e, integer);
                 }
                 if (hits > best) { best = hits; exponent = e; }
             }
 
-            unsigned diff = width(raw_diff);
-            if (best == count) {
-                I max_abs = std::numeric_limits<I>::min();
-                for (size_t i = 1; i < count; ++i) {
-                    U difference = U(integers[i]) - U(integers[i - 1]);
-                    I abs_diff = signed_word(difference & sign ? U(0) - difference : difference);
-                    max_abs = std::max(max_abs, abs_diff);
+            size_t repeats = 0, zeros = 0;
+            U raw_diff = 0;
+            unsigned decimal_diff = 0;
+            bool decimal_pairs = best == count;
+            for (size_t i = 0; i < pair_count; ++i) {
+                U a = left[j][i], b = right[j][i], pair = a ^ b;
+                repeats += pair == 0;
+                zeros += leading(pair);
+                raw_diff = std::max(raw_diff, zigzag(ordered(b) - ordered(a)));
+                if (decimal_pairs && pair) {
+                    I x, y;
+                    decimal_pairs = sketch_scaled(a, exponent, x) && sketch_scaled(b, exponent, y);
+                    if (decimal_pairs) {
+                        U magnitude = y >= x ? U(y) - U(x) : U(x) - U(y);
+                        decimal_diff = std::max(decimal_diff, magnitude ? std::min(64u, width(magnitude) + 1) : 0);
+                    }
+                } else if (decimal_pairs) {
+                    I integer;
+                    decimal_pairs = sketch_scaled(a, exponent, integer);
                 }
-                // NumPy's int64 absolute value wraps at INT64_MIN.
-                diff = count < 2 ? 0 : max_abs < 0 ? 64 : width(U(max_abs) << 1);
             }
+            unsigned diff = decimal_pairs ? decimal_diff : width(raw_diff);
             double entropy[4]{};
             for (size_t i = 0; i < 256; i += 4)
                 for (size_t lane = 0; lane < 4; ++lane)
                     entropy[lane] += entropy_terms[counts[i + lane]];
-            double pairs = count > 1 ? count - 1 : 1;
+            double pairs = std::max(size_t(1), pair_count);
             double* column = out + start + j;
             column[decimal_fit_rate * cols] = best / double(std::max(size_t(1), count));
             column[decimal_exp * cols] = exponent;
@@ -165,37 +179,114 @@ struct BestNeighbors {
     }
 };
 
-inline double residual_sketch_cost(const U* anchor, const U* target,
-                                   const DecimalPoint* x, const DecimalPoint* y,
-                                   size_t count, size_t rows) {
-    constexpr size_t common_header = 128 + 64 + 7;
-    size_t header = common_header, patch_bits = 0;
-    I low = std::numeric_limits<I>::max(), high = std::numeric_limits<I>::min();
-    auto include = [&](I residual) {
-        low = std::min(low, residual);
-        high = std::max(high, residual);
-    };
-    if (x && y) {
-        unsigned index_width = width(count - 1);
-        header += 8 + index_width + 1;
-        auto model = mv_a_model(count, [&](size_t i) { return x[i]; },
-                                      [&](size_t i) { return y[i]; });
-        size_t patches = 0;
+// Count only the occupied byte values in each lane. Estimate the cost of
+// outliers by their frequency instead of charging their width to every row.
+inline double shuffled_sketch_bits(const U* words, size_t count) {
+    if (!count) return 64.;
+    unsigned lanes = width(std::accumulate(words, words + count, U(0), std::bit_or<U>()));
+    lanes = (lanes + 7) / 8;
+    static const auto count_log = [] {
+        std::array<double, sketch_size + 1> terms{};
+        for (size_t i = 1; i < terms.size(); ++i) terms[i] = i * std::log2(double(i));
+        return terms;
+    }();
+    double bits = 0.;
+    for (unsigned lane = 0; lane < lanes; ++lane) {
+        uint8_t histogram[256]{};
+        uint8_t seen[sketch_size];
+        size_t distinct = 0;
         for (size_t i = 0; i < count; ++i) {
-            I residual;
-            if (mv_a_residual(model, x[i], y[i], residual)) include(residual);
-            else ++patches;
+            uint8_t byte = uint8_t(words[i] >> (8 * lane));
+            if (!histogram[byte]++) seen[distinct++] = byte;
         }
-        // The encoder substitutes the last valid residual for patches, or 0 if all patched.
-        if (patches == count) include(0);
-        patch_bits = patches * (index_width + 64);
-    } else {
-        auto model = mv_b_model(anchor, target, count);
-        for (size_t i = 0; i < count; ++i) include(mv_b_residual(model, anchor[i], target[i]));
+        double total = count_log[count];
+        for (size_t i = 0; i < distinct; ++i) total -= count_log[histogram[seen[i]]];
+        // Correct downward bias in sparsely sampled, high-entropy lanes.
+        bits += std::min(8., (total + .72 * (distinct - 1)) / count);
     }
-    size_t payload_bits = header + count * width(U(high) - U(low)) + patch_bits;
-    size_t padded_bits = (payload_bits + 7) & ~size_t(7);
-    return double(padded_bits - header) / count + double(header + 8 * 9) / rows;
+    return bits;
+}
+
+inline double residual_sketch_cost(const U* anchor, const U* target,
+                                   const U* anchor_next, const U* target_next,
+                                   const DecimalPoint* x, const DecimalPoint* y,
+                                   const DecimalPoint* x_next, const DecimalPoint* y_next,
+                                   size_t count, size_t rows, bool allow_zstd_residual) {
+    bool decimal = x && y;
+    IntegerModel integer_model{};
+    FloatModel float_model{};
+    if (decimal)
+        integer_model = mv_a_model(count, [&](size_t i) { return x[i]; }, [&](size_t i) { return y[i]; });
+    else
+        float_model = mv_b_model(anchor, target, count);
+
+    ResidualBounds whole, block, deltas;
+    size_t block_start = 0, blocks_seen = 0, mini_bits = 0, delta_bits = 0, patches = 0;
+    bool delta_valid = false;
+    auto finish_block = [&] {
+        size_t length = std::min(residual_block, rows - block_start);
+        mini_bits += block.cost(length);
+        delta_bits += (delta_valid ? deltas : block).cost(length);
+        ++blocks_seen;
+        block = {};
+        deltas = {};
+        delta_valid = false;
+    };
+    I placeholder = 0;
+    bool shuffle = !decimal && allow_zstd_residual;
+    U words[sketch_size], delta_words[sketch_size];
+    size_t delta_count = 0;
+    for (size_t i = 0; i < count; ++i) {
+        I word;
+        if (decimal) {
+            if (mv_a_residual(integer_model, x[i], y[i], word)) placeholder = word;
+            else { ++patches; word = placeholder; }
+        } else {
+            word = mv_b_residual(float_model, anchor[i], target[i]);
+        }
+        size_t row = sketch_row(i, rows, count);
+        size_t start = row / residual_block * residual_block;
+        if (start != block_start) {
+            finish_block();
+            block_start = start;
+        }
+        if (shuffle) words[i] = U(word) ^ sign;
+        whole.add(word);
+        block.add(word);
+        auto raw = [&](I residual) { return decimal ? U(residual) : unzigzag(U(residual) ^ sign); };
+        if (!i) {
+            deltas.add(signed_word(zigzag(raw(word)) ^ sign));
+            delta_valid = true;
+        }
+        if (row + 1 < rows && (shuffle || (row + 1) / residual_block == row / residual_block)) {
+            I next;
+            if (decimal) {
+                if (!mv_a_residual(integer_model, x_next[i], y_next[i], next)) next = word;
+            } else {
+                next = mv_b_residual(float_model, anchor_next[i], target_next[i]);
+            }
+            U delta = zigzag(raw(next) - raw(word));
+            if (shuffle) delta_words[delta_count++] = delta;
+            if ((row + 1) / residual_block == row / residual_block) {
+                deltas.add(signed_word(delta ^ sign));
+                delta_valid = true;
+            }
+        }
+    }
+    finish_block();
+    // Large chunks may have gaps between sampled mini-blocks.
+    double total_blocks = (rows - 1) / residual_block + 1;
+    double residual = std::min(double(whole.cost(rows)),
+                              std::min(mini_bits, delta_bits) * total_blocks / blocks_seen);
+    if (shuffle) {
+        double rate = std::min(shuffled_sketch_bits(words, count),
+                               shuffled_sketch_bits(delta_words, delta_count));
+        residual = std::min(residual, rate * rows + 80.);
+    }
+    unsigned index_width = width(rows - 1);
+    double patch_bits = decimal ? 8 + index_width + 1 +
+        double(patches) / count * rows * (index_width + 64) : 0;
+    return (residual + patch_bits + 128 + 8 + 8 * 9) / rows;
 }
 
 struct TreeEdge {
@@ -340,20 +431,27 @@ inline void build_deep_forest(const std::vector<std::vector<SketchEdge>>& target
 inline void build_corr_forest(const double* chunk, size_t rows, size_t cols,
                               double threshold, double delta, bool fallback,
                               const int32_t* previous, const double* features, int32_t* parents,
-                              int max_depth) {
+                              int max_depth, bool allow_zstd_residual = true) {
     if (!cols) return;
     std::fill_n(parents, cols, -1);
     if (rows < 2 || cols < 2) return;
+    allow_zstd_residual = allow_zstd_residual && rows >= 64 && bool(residual_zstd());
     const size_t count = std::min(rows, sketch_size);
     const U full = mask(count);
-    std::vector<U> sketch(cols * count), valid(cols);
+    std::vector<U> sketch(cols * count), adjacent(fallback ? cols * count : 0), valid(cols);
     std::vector<double> normalized(cols * count), unit(cols * count);
     for (size_t i = 0; i < count; ++i) {
-        const double* row = chunk + sketch_row(i, rows, count) * cols;
-        for (size_t j = 0; j < cols; ++j) sketch[j * count + i] = bits(row[j]);
+        size_t k = sketch_row(i, rows, count);
+        const double* row = chunk + k * cols;
+        for (size_t j = 0; j < cols; ++j) {
+            sketch[j * count + i] = bits(row[j]);
+            if (fallback) adjacent[j * count + i] = bits(row[(k + 1 < rows ? cols : 0) + j]);
+        }
     }
     std::vector<DecimalPoint> decimals(fallback ? cols * count : 0);
-    std::vector<const DecimalPoint*> decimal_columns(cols, nullptr);
+    std::vector<DecimalPoint> next_decimals(decimals.size());
+    std::vector<const DecimalPoint*> decimal_columns(cols, nullptr), next_columns(cols, nullptr);
+    std::vector<double> baselines(cols);
     for (size_t j = 0; j < cols; ++j) {
         const U* raw = sketch.data() + j * count;
         double* scaled_values = normalized.data() + j * count;
@@ -381,59 +479,73 @@ inline void build_corr_forest(const double* chunk, size_t rows, size_t cols,
                     for (size_t i = 0; i < count; ++i) centered[i] /= norm;
             }
         }
-        if (fallback && features[decimal_fit_rate * cols + j] >= 0.85) {
+        if (!fallback) continue;
+        double fit = features[decimal_fit_rate * cols + j];
+        double entropy = features[byte_entropy * cols + j];
+        double uni_byte_cost = entropy * 8. * (fit >= .85 || entropy < 4.5 ? .85 : 1.);
+        double baseline = std::min(features[diff_bitwidth * cols + j], uni_byte_cost);
+        if (fit >= 0.85) {
             auto* points = decimals.data() + j * count;
+            auto* next_points = next_decimals.data() + j * count;
             decimal_columns[j] = points;
+            next_columns[j] = next_points;
             unsigned exponent = decimal_scale(raw, count);
-            for (size_t i = 0; i < count; ++i) points[i] = decimal_point(raw[i], exponent);
+            ResidualBounds range;
+            for (size_t i = 0; i < count; ++i) {
+                points[i] = decimal_point(raw[i], exponent);
+                next_points[i] = decimal_point(adjacent[j * count + i], exponent);
+                if (points[i].valid) range.add(points[i].integer);
+            }
+            if (fit == 1. && range.low <= range.high)
+                baseline = std::min(baseline, double(range.bit_width()));
         }
+        if (features[repeat_rate * cols + j] >= 0.70) baseline = 0;
+        baselines[j] = baseline;
     }
 
-    // Each target shortlists its best potential parents, independently of edge direction.
-    std::vector<BestNeighbors> candidates(max_depth == 1 ? cols : 0);
-    std::vector<std::vector<SketchEdge>> all_candidates(max_depth == 1 ? 0 : cols);
+    std::vector<std::vector<SketchEdge>> targets(cols);
+    std::vector<std::vector<int32_t>> incoming(cols);
+    std::vector<BestNeighbors> candidates(!fallback && max_depth == 1 ? cols : 0);
+    auto add_edge = [&](size_t anchor, size_t target, double correlation) {
+        double gain = correlation;
+        if (fallback) {
+            double baseline = baselines[target];
+            if (baseline <= 0) return;
+            double margin = !previous || previous[target] == int32_t(anchor)
+                ? delta : std::min(1., 1.5 * delta);
+            gain = baseline - residual_sketch_cost(sketch.data() + anchor * count,
+                sketch.data() + target * count, adjacent.data() + anchor * count,
+                adjacent.data() + target * count, decimal_columns[anchor], decimal_columns[target],
+                next_columns[anchor], next_columns[target], count, rows, allow_zstd_residual);
+            if (gain <= margin * baseline) return;
+        }
+        targets[anchor].push_back({int32_t(target), gain});
+        if (max_depth == 1) incoming[target].push_back(int32_t(anchor));
+    };
     for (size_t left = 0; left < cols; ++left) {
         for (size_t right = left + 1; right < cols; ++right) {
+            if (fallback && baselines[left] <= 0 && baselines[right] <= 0) continue;
             U shared = valid[left] & valid[right];
             double corr = shared == full
                 ? sketch_dot(unit.data() + left * count, unit.data() + right * count, count)
                 : shared_correlation(normalized.data() + left * count,
                                      normalized.data() + right * count, shared);
             double weight = std::min(std::abs(corr), 1.);
-            if (weight > 0 && weight >= threshold) {
-                if (max_depth == 1) {
-                    candidates[left].add({int32_t(right), weight});
-                    candidates[right].add({int32_t(left), weight});
-                } else {
-                    all_candidates[left].push_back({int32_t(right), weight});
-                    all_candidates[right].push_back({int32_t(left), weight});
-                }
+            if (weight <= 0 || weight < threshold) continue;
+            if (candidates.empty()) {
+                add_edge(left, right, weight);
+                add_edge(right, left, weight);
+            } else {
+                candidates[left].add({int32_t(right), weight});
+                candidates[right].add({int32_t(left), weight});
             }
         }
     }
-
-    std::vector<std::vector<SketchEdge>> targets(cols);
-    for (size_t target = 0; target < cols; ++target) {
-        auto* shortlist = max_depth == 1 ? &candidates[target] : nullptr;
-        auto* edges = shortlist ? shortlist->edges.data() : all_candidates[target].data();
-        size_t count_edges = shortlist ? shortlist->size : all_candidates[target].size();
-        double baseline = fallback ? std::min(features[diff_bitwidth * cols + target],
-                                              features[byte_entropy * cols + target] * 8. * 0.85) : 0;
-        size_t accepted = 0;
-        for (size_t i = 0; i < count_edges; ++i) {
-            auto edge = edges[i];
-            int32_t anchor = edge.channel;
-            if (fallback) {
-                double margin = !previous || previous[target] == anchor ? delta : std::min(1., 1.5 * delta);
-                if (!baseline || residual_sketch_cost(sketch.data() + anchor * count,
-                    sketch.data() + target * count, decimal_columns[anchor],
-                    decimal_columns[target], count, rows) >= baseline * (1. - margin)) continue;
-            }
-            targets[anchor].push_back({int32_t(target), edge.weight});
-            if (shortlist) edges[accepted++] = edge;
+    for (size_t target = 0; target < candidates.size(); ++target)
+        for (size_t i = 0; i < candidates[target].size; ++i) {
+            auto edge = candidates[target].edges[i];
+            add_edge(edge.channel, target, edge.weight);
         }
-        if (shortlist) shortlist->size = accepted;
-    }
 
     if (max_depth != 1) {
         build_deep_forest(targets, max_depth, delta, previous, parents);
@@ -469,8 +581,7 @@ inline void build_corr_forest(const double* chunk, size_t rows, size_t cols,
         if (best == cols) break;
         auto remove = [&](size_t channel) {
             remaining[channel] = false;
-            const auto& incoming = candidates[channel];
-            for (size_t i = 0; i < incoming.size; ++i) dirty[incoming.edges[i].channel] = true;
+            for (auto anchor : incoming[channel]) dirty[anchor] = true;
         };
         remove(best);
         for (auto edge : targets[best]) {

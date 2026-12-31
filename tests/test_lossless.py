@@ -1,6 +1,7 @@
 from collections import Counter
 import io
 from itertools import product
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -9,11 +10,14 @@ import zstandard
 from m2s_compress import M2SCompressor, make_c3_static_mcc
 from m2s_compress.codecs.base import verify_lossless
 from m2s_compress.codecs.general_codecs import CODEC_REGISTRY, get_codec
-from m2s_compress.codecs.native_bridge import decode_mv_a, decode_mv_b, encode_mv_a, encode_mv_b
+from m2s_compress.codecs.native_bridge import (
+    decode_const_rle, decode_mv_a, decode_mv_b, encode_mv_a, encode_mv_b, try_const_rle_encode,
+    NativeQueryStream, NativeRawColumns, encode_parallel,
+)
 from m2s_compress.datasets import load_dataset, synthetic_drift
 from m2s_compress.multivariate.correlation_graph import build_correlation_graph
 from m2s_compress.multivariate.residual_transform import PATH_A, PATH_B, decode_residual, encode_residual
-from m2s_compress.pipeline import _CODEC_IDS, _COLUMN, _HEADER, _ROWS
+from m2s_compress.pipeline import _CHUNK, _CODEC_IDS, _COLUMN, _DIRECTORY, _HEADER, _ROWS
 from m2s_compress.router.adaptive_router import CANDIDATES, HybridBanditRouter
 from m2s_compress.router.baseline_routers import (
     AdaEdgeMABRouter, BtrBlocksSamplerRouter, IoTDBStaticTreeRouter,
@@ -276,7 +280,7 @@ def test_router_objective_and_occasional_shadow_probe():
 def test_live_bandwidth_switches_in_one_stream():
     values = synthetic_drift(cache_dir=None)
     chunks = [values[offset:offset + 1024] for offset in (0, 4096, 8192, 12288, 1024)]
-    compressor = M2SCompressor(objective="e2e")
+    compressor = M2SCompressor(router=HybridBanditRouter(objective="e2e"))
     encoder = compressor.iter_encode(chunks, columns=values.shape[1])
     frames = [next(encoder)]
     assert compressor.last_chunk_stats is None
@@ -285,13 +289,12 @@ def test_live_bandwidth_switches_in_one_stream():
     for chunk, bandwidth in zip(chunks, (.5, 10., 200., 1., 150.)):
         router = compressor.router
         steps = router.steps
-        learned = router._response.copy()
+        learned = router._size_arms.copy(), router._cpu_arms.copy()
         compressor.set_bandwidth_mbps(bandwidth)
         assert router.bandwidth_bytes_per_sec == bandwidth * 125_000
-        assert router._network == min(1., bandwidth / 100)
         assert router.cost(.001, 125_000, chunk.nbytes) == pytest.approx(.001 + 1 / bandwidth)
         assert router.steps == steps
-        np.testing.assert_array_equal(router._response, learned)
+        np.testing.assert_array_equal((router._size_arms, router._cpu_arms), learned)
         frames.append(next(encoder))
         assert router.steps > steps
         stats = compressor.last_chunk_stats
@@ -314,8 +317,7 @@ def test_invalid_live_bandwidth_preserves_state(invalid):
     assert router.bandwidth_bytes_per_sec == 1_250_000
     router.set_bandwidth_mbps(200.)
     assert router.cost(.01, 100, 1000) == .1
-    assert router._network == 0.
-    assert not router._cpu_offsets.any()
+    assert router.bandwidth_bytes_per_sec == 25_000_000
 
 
 def test_dataset_csv_cleaning(tmp_path):
@@ -372,7 +374,12 @@ def test_native_wide_star_forest_matches_reference(fallback):
     options = dict(corr_threshold=0.95, previous_parents=previous, enable_fallback=fallback)
     expected = build_correlation_graph(values, sketch=strided_sketch(values), **options)
     parents = build_correlation_graph(values, features=extract_chunk_features(values), **options)
-    np.testing.assert_array_equal(parents, expected)
+    if fallback:
+        # The native scorer can inspect adjacent samples outside the supplied sketch.
+        leaves = np.flatnonzero(parents >= 0)
+        np.testing.assert_array_equal(parents[leaves] // 4, leaves // 4)
+    else:
+        np.testing.assert_array_equal(parents, expected)
     assert np.count_nonzero(parents >= 0) >= 90
     assert np.all(parents[parents[parents >= 0]] == -1)
     codec = M2SCompressor(chunk_size=rows, enable_fallback=fallback, corr_threshold=0.95)
@@ -404,9 +411,10 @@ def test_sherman_morrison_matches_discounted_design():
     rng = np.random.default_rng(831)
     for _ in range(200):
         features = tuple(rng.uniform(size=6) * [1, 15, 1, 1, 64, 8])
+        router.begin_chunk()
         router.select(features)
         x, _ = router._context(features)
-        if router.steps > 1:
+        if router.chunk_step > 1:
             design *= router.gamma
             ridge *= router.gamma
             if ridge < 0.25:
@@ -572,19 +580,17 @@ def test_delta_shuffle_zstd_word_order_and_wraparound():
 
 
 def _frame_parents(frame, columns):
-    offset = _ROWS.size
+    offset = _CHUNK.size
     tags, parents = [], []
     for _ in range(columns):
-        tag, parent, size = _COLUMN.unpack_from(frame, offset)
+        tag, _, _, parent, _, _ = _DIRECTORY.unpack_from(frame, offset)
         tags.append(tag)
         parents.append(parent)
-        offset += _COLUMN.size + size
+        offset += _DIRECTORY.size
     return tags, parents
 
 
-def test_c3_static_mcc_freezes_path_a_edges_across_drift(monkeypatch):
-    import m2s_compress.pipeline as pipeline
-
+def test_c3_static_mcc_freezes_path_a_edges_across_drift():
     rng = np.random.default_rng(63)
     x = rng.integers(-100, 100, 128).astype(np.float64)
     z = (x + rng.uniform(-1, 1, len(x))) * 1e100
@@ -593,16 +599,7 @@ def test_c3_static_mcc_freezes_path_a_edges_across_drift(monkeypatch):
     second.view(np.uint64)[:len(SPECIAL_WORDS), 1] = SPECIAL_WORDS
     values = np.vstack((first, second))
     compressor = make_c3_static_mcc(chunk_size=len(first))
-    calls = []
-    original = pipeline.build_correlation_graph
-
-    def capture(chunk, *args, **kwargs):
-        calls.append(chunk)
-        return original(chunk, *args, **kwargs)
-
-    monkeypatch.setattr(pipeline, "build_correlation_graph", capture)
     frames = list(compressor.iter_encode((first, second), values.shape[1]))
-    assert len(calls) == 1
     for frame in frames[1:-1]:
         tags, parents = _frame_parents(frame, values.shape[1])
         assert parents == [-1, 0, -1, -1]
@@ -616,8 +613,7 @@ def test_c3_static_mcc_freezes_path_a_edges_across_drift(monkeypatch):
         decoded, stats = decoder.decode_column_with_stats(payload, col)
         _equal(values[:, col], decoded)
         assert stats["columns_decoded"] == (4 if col == 1 else 2)
-    compressor.encode(second)
-    assert len(calls) == 2
+    assert _frame_parents(list(compressor.iter_encode((second,), 4))[1], 4)[1] != [-1, 0, -1, -1]
 
 
 @pytest.mark.parametrize("depth", [1, 2, 3, 0, None])
@@ -668,11 +664,11 @@ def test_decode_rejects_invalid_parent_chains(first_parent, second_parent):
     values = np.arange(24., dtype=np.float64).reshape(12, 2)
     compressor = M2SCompressor(enable_mv=False, enable_router=False)
     payload = bytearray(compressor.encode(values))
-    offset = _HEADER.size + _ROWS.size
+    offset = _HEADER.size + _CHUNK.size
     for parent in (first_parent, second_parent):
-        tag, _, size = _COLUMN.unpack_from(payload, offset)
-        _COLUMN.pack_into(payload, offset, PATH_A if parent != -1 else tag, parent, size)
-        offset += _COLUMN.size + size
+        tag, flags, reserved, _, start, size = _DIRECTORY.unpack_from(payload, offset)
+        _DIRECTORY.pack_into(payload, offset, PATH_A if parent != -1 else tag, flags, reserved, parent, start, size)
+        offset += _DIRECTORY.size
     with pytest.raises(ValueError, match="reference"):
         compressor.decode(payload)
     with pytest.raises(ValueError, match="reference"):
@@ -684,7 +680,7 @@ def test_unbounded_mst_respects_directional_residual_gate(monkeypatch):
 
     values = np.repeat(np.arange(64., dtype=np.float64)[:, None], 5, axis=1)
 
-    def residual_cost(sketch, anchor, target, path, rows):
+    def residual_cost(sketch, anchor, target, path, rows, allow_zstd_residual):
         return 0. if target == anchor - 1 else float("inf")
 
     monkeypatch.setattr(correlation_graph, "_residual_cost", residual_cost)
@@ -761,3 +757,454 @@ def test_custom_router_single_argument_select():
     compressor = M2SCompressor(router=LegacyRouter())
     _equal(values, M2SCompressor().decode(compressor.encode(values)))
     assert compressor.stats["codec_selection_counts"] == {"lz4": 1}
+
+
+@pytest.mark.parametrize("word", [0, 1 << 63, 0x7ff8000000012345, 0xfff0000000000013])
+def test_const_rle_constant_words(word):
+    values = np.full(64, word, dtype=np.uint64).view(np.float64)
+    payload = try_const_rle_encode(values)
+    assert payload == b"\x00" + word.to_bytes(8, "little")
+    _equal(values, decode_const_rle(payload, len(values)))
+    compressor = M2SCompressor()
+    frame = compressor.encode(values[:, None])
+    assert compressor.stats["codec_selection_counts"] == {"const_rle": 1}
+    _equal(values[:, None], M2SCompressor().decode(frame))
+    _equal(values, M2SCompressor().decode_column(frame, 0))
+
+
+def test_const_rle_runs_bypass_and_fixed_codec():
+    words = np.array([0, 1 << 63, 1, 0x7ff0000000000000, 0x7ff8000000012345], dtype=np.uint64)
+    values = np.repeat(words, [70000, 35, 19, 57, 32]).view(np.float64)
+    payload = try_const_rle_encode(values)
+    assert len(payload) == 61 and payload[0] == 1
+    assert payload[1:3] == b"\xff\xff"
+    _equal(values, decode_const_rle(payload, len(values)))
+    for invalid in (payload[:-1], payload + bytes(10), b"\x03", b"\x01" + bytes(10)):
+        with pytest.raises(ValueError):
+            decode_const_rle(invalid, len(values))
+    assert try_const_rle_encode(np.arange(128.)) is None
+    assert try_const_rle_encode(np.repeat([1., 2.], 7)) is None
+    assert len(try_const_rle_encode(np.repeat(np.arange(51.), [20] * 50 + [24]))) == 511
+    assert try_const_rle_encode(np.repeat(np.arange(52.), [19] * 51 + [55])) is None
+    for options in (dict(enable_const_rle=False), dict(enable_router=False, fixed_codec="alp")):
+        compressor = M2SCompressor(**options)
+        encoded = compressor.encode(values[:64, None])
+        assert "const_rle" not in compressor.stats["codec_selection_counts"]
+        _equal(values[:64, None], compressor.decode(encoded))
+
+
+def test_true_adjacent_sketch_keeps_strided_global_distribution():
+    values = np.repeat(np.arange(64., dtype=np.float64), 16)
+    sampled = extract_features(strided_sketch(values), sampled=True)
+    adjacent = extract_features(values)
+    assert sampled.repeat_rate == 0 and sampled.diff_bitwidth == 2
+    assert adjacent.repeat_rate == 1 and adjacent.diff_bitwidth == 0 and adjacent.xor_lz_ratio == 1
+    assert adjacent[:2] == sampled[:2] and adjacent.byte_entropy == sampled.byte_entropy
+    np.testing.assert_allclose(extract_chunk_features(values[:, None])[:, 0], adjacent, atol=1e-14)
+
+    # Every 16th value is identical, but its immediate neighbor is distinct.
+    steps = np.tile(np.arange(16.), 64)
+    assert extract_features(strided_sketch(steps), sampled=True).repeat_rate == 1
+    assert extract_features(steps).repeat_rate == 0
+    assert extract_chunk_features(steps[:, None])[2, 0] == 0
+
+
+@pytest.mark.parametrize("path,mode", [(PATH_A, 0), (PATH_A, 1), (PATH_A, 2), (PATH_A, 3),
+                                       (PATH_B, 0), (PATH_B, 1), (PATH_B, 2),
+                                       (PATH_B, 3), (PATH_B, 4)])
+def test_mv_residual_sub_modes(path, mode):
+    n = 1024
+    row = np.arange(n)
+    if mode == 0:
+        offsets = row % 2 if path == PATH_A else np.zeros(n, dtype=np.int64)
+    elif mode == 1:
+        offsets = np.repeat([0, 512, 32768, -8192] * 2, 128)
+    elif mode == 2 or mode == 4:
+        offsets = row
+    elif path == PATH_B:
+        offsets = np.repeat([0, 512, 32768, -8192] * 2, 128)
+    else:
+        offsets = np.tile(np.random.default_rng(145).integers(-30000, 30000, 32), 32)
+    anchor = np.zeros(n)
+    target = (offsets.astype(np.float64) if path == PATH_A else
+              (offsets.astype(np.uint64) + np.uint64(0x3ff0000000000000)).view(np.float64))
+    header = 17 if path == PATH_A else 16
+    _, payload = encode_residual(anchor, target, path, allow_zstd_residual=path == PATH_A or mode >= 3)
+    assert payload[header] == mode
+    _equal(target, decode_residual(anchor, payload, path))
+    with pytest.raises(ValueError):
+        decode_residual(anchor, payload[:header] + b"\xff" + payload[header + 1:], path)
+    with pytest.raises(ValueError):
+        decode_residual(anchor, payload[:-1], path)
+    root = try_const_rle_encode(anchor)
+    v4 = (_HEADER.pack(b"M2S\x04", 2) + _CHUNK.pack(n, len(root) + len(payload)) +
+          _DIRECTORY.pack(12, 0, 0, -1, 0, len(root)) +
+          _DIRECTORY.pack(path, 0, 0, 0, len(root), len(payload)) + root + payload + _ROWS.pack(0))
+    decoder = M2SCompressor()
+    _equal(np.column_stack((anchor, target)), decoder.decode(v4))
+    _equal(target, decoder.decode_column(v4, 1))
+    root = get_codec("alp").encode(anchor)
+    v3 = (_HEADER.pack(b"M2S\x03", 2) + _ROWS.pack(n) +
+          _COLUMN.pack(_CODEC_IDS.index("alp"), -1, len(root)) + root +
+          _COLUMN.pack(path, 0, len(payload)) + payload + _ROWS.pack(0))
+    _equal(np.column_stack((anchor, target)), decoder.decode(v3))
+    _equal(target, decoder.decode_column(v3, 1))
+    if mode == 0:
+        root = get_codec("alp").encode(anchor)
+        legacy = payload[:header] + payload[header + 1:]
+        frame = (_HEADER.pack(b"M2S\x02", 2) + _ROWS.pack(n) +
+                 _COLUMN.pack(_CODEC_IDS.index("alp"), -1, len(root)) + root +
+                 _COLUMN.pack(path, 0, len(legacy)) + legacy + _ROWS.pack(0))
+        decoder = M2SCompressor()
+        _equal(np.column_stack((anchor, target)), decoder.decode(frame))
+        _equal(target, decoder.decode_column(frame, 1))
+
+
+@pytest.mark.parametrize("preset,alpha,gamma,cache,objective", [
+    ("greedy", 0., 1., False, "cr"),
+    ("slow_decay", .03, .995, False, "cr"),
+    ("column_cache", .03, .99, True, "cr"),
+    ("dual_cost", .03, .99, True, "e2e"),
+])
+def test_sprint_router_presets(preset, alpha, gamma, cache, objective):
+    values = _correlated()
+    compressor = M2SCompressor(router_mode=preset, chunk_size=128)
+    router = compressor.router
+    assert (router.alpha_ucb, router.gamma, router.probe_every, router.objective) == (alpha, gamma, 0, objective)
+    assert (router.column_cache is not None) == cache
+    _equal(values, compressor.decode(compressor.encode(values)))
+    assert sum(compressor.stats["codec_selection_counts"].values()) == ((len(values) + 127) // 128) * values.shape[1]
+
+
+def test_chunk_decay_is_independent_of_column_count():
+    features = (1., 1, .1, .5, 16., 4.)
+    routers = [HybridBanditRouter(enable_column_cache=False) for _ in range(2)]
+    for router, channels in zip(routers, (7, 862)):
+        for _ in range(4):
+            router.begin_chunk()
+            router.update("alp", features, 1e-5, 200, 4096)
+            for _ in range(channels):
+                router.select(features)
+                router.update("zstd", features, 1e-5, 200, 4096)
+    narrow, wide = routers
+    assert narrow.steps != wide.steps
+    assert narrow.chunk_step == wide.chunk_step == 4
+    np.testing.assert_array_equal(narrow._A_inv[0], wide._A_inv[0])
+    np.testing.assert_array_equal(narrow._size_arms[0], wide._size_arms[0])
+    np.testing.assert_array_equal(narrow._cpu_arms[0], wide._cpu_arms[0])
+
+
+def test_column_cache_checks_feature_drift_and_live_bandwidth(monkeypatch):
+    features = (1., 1, .1, .5, 16., 4.)
+    router = HybridBanditRouter()
+    router.begin_chunk()
+    router.update("elf", features, 1e-5, 200, 4096, column=0)
+    original = router._context
+    calls = []
+
+    def record(features):
+        calls.append(features)
+        return original(features)
+
+    monkeypatch.setattr(router, "_context", record)
+    assert router.select(features, column=0) == "elf" and not calls
+    router.select(features, column=1)
+    assert len(calls) == 1
+    router.select((.8, *features[1:]), column=0)
+    assert len(calls) == 2
+    router.set_bandwidth_mbps(14.1)
+    router.select(features, column=0)
+    assert len(calls) == 3
+
+
+def test_dual_cost_reprices_above_100_mbps_and_cr_ignores_cpu():
+    features = (1., 0, 0., 0., 0., 0.)
+    router = HybridBanditRouter(objective="e2e", alpha_ucb=0, enable_column_cache=False)
+    for name in CANDIDATES:
+        for _ in range(40):
+            size, cpu = (.2, .009) if name == "alp" else (.4, .001) if name == "lz4" else (.9, .003)
+            router.update(name, features, cpu, size * 1e6, 1e6)
+    for bandwidth, expected in ((.1, "alp"), (100., "alp"), (1000., "lz4"), (10_000., "lz4")):
+        router.set_bandwidth_mbps(bandwidth)
+        assert router.select(features) == expected
+        assert router.cost(.001, 125_000, 1_000_000) == pytest.approx(.001 + 1 / bandwidth)
+    router.objective = "cr"
+    assert router.select(features) == "alp"
+
+
+def test_gain_forest_keeps_high_repeat_and_constant_channels_independent():
+    base = np.repeat(np.random.default_rng(161).integers(-100, 100, 64), 16).astype(float)
+    repeated = 2. * base
+    constant = np.full(len(base), 0x7ff8000000012345, dtype=np.uint64).view(np.float64)
+    values = np.column_stack((base, repeated, constant))
+    parents = build_correlation_graph(values, corr_threshold=.99)
+    np.testing.assert_array_equal(parents, [-1, -1, -1])
+    compressor = M2SCompressor(corr_threshold=.99)
+    _equal(values, compressor.decode(compressor.encode(values)))
+    assert compressor.stats["codec_selection_counts"]["const_rle"] == 1
+
+
+@pytest.mark.parametrize("name", _CODEC_IDS)
+def test_v4_native_fixed_codecs_on_arbitrary_words(name):
+    rng = np.random.default_rng(738)
+    words = rng.integers(0, 2**64, size=(137, 5), dtype=np.uint64)
+    words[:len(SPECIAL_WORDS), 0] = SPECIAL_WORDS
+    values = words.view(np.float64)
+    codec = M2SCompressor(enable_mv=False, enable_router=False, fixed_codec=name, chunk_size=129)
+    payload = codec.encode(values)
+    assert payload[:4] == b"M2S\x04"
+    _equal(values, codec.decode(payload))
+    for j in range(values.shape[1]):
+        _equal(values[:, j], codec.decode_column(payload, j))
+        source = _ReadCounter(payload)
+        column, stats = codec.decode_column_with_stats(source, j)
+        _equal(values[:, j], column)
+        assert stats["columns_decoded"] == 2 and stats["bytes_read"] == source.bytes_read
+
+
+def test_v4_selective_decode_does_not_touch_unrelated_entries():
+    values = np.broadcast_to(np.arange(8192, dtype=np.float64), (32, 8192)).copy()
+    compressor = M2SCompressor(enable_mv=False)
+    payload = bytearray(compressor.encode(values))
+    directory = _HEADER.size + _CHUNK.size
+    selected = 6103
+    _, _, _, _, _, length = _DIRECTORY.unpack_from(payload, directory + selected * _DIRECTORY.size)
+    payload[directory] = 255
+    with pytest.raises(ValueError):
+        compressor.decode(payload)
+    expected_read = _HEADER.size + _CHUNK.size + _DIRECTORY.size + length + _ROWS.size
+    for source in (payload, _ReadCounter(payload)):
+        actual, stats = compressor.decode_column_with_stats(source, selected)
+        _equal(values[:, selected], actual)
+        assert stats["columns_decoded"] == 1
+        assert stats["bytes_read"] == expected_read
+        if hasattr(source, "bytes_read"):
+            assert source.bytes_read == expected_read
+
+
+def test_native_path_a_residual_gate_after_live_bandwidth_switch():
+    anchor = np.repeat(np.arange(32) * 100_000., 32)
+    residual = np.tile(np.random.default_rng(834).integers(-30_000, 30_000, 32), 32)
+    values = np.column_stack((anchor, anchor + residual))
+    codec = M2SCompressor(objective="e2e", enable_fallback=False, path_a_only=True,
+                          enable_mv_bypass=False)
+    stream = codec.iter_encode((values, values), 2)
+    frames = [next(stream)]
+    for bandwidth in (50, 100):
+        codec.set_bandwidth_mbps(bandwidth)
+        frame = next(stream)
+        frames.append(frame)
+        tag, _, _, parent, offset, _ = _DIRECTORY.unpack_from(frame, _CHUNK.size + _DIRECTORY.size)
+        assert (tag, parent) == (PATH_A, 0)
+        assert (frame[_CHUNK.size + 2 * _DIRECTORY.size + offset + 17] == 3) == (bandwidth == 50)
+    frames.extend(stream)
+    payload = b"".join(frames)
+    _equal(np.vstack((values, values)), codec.decode(payload))
+    _equal(np.tile(values[:, 1], 2), codec.decode_column(payload, 1))
+    assert all(codec.stats[name] > 0 for name in ("graph_s", "fit_s", "pack_s"))
+    assert sum(codec.stats[name] for name in ("graph_s", "fit_s", "pack_s")) <= codec.stats["mv_s"]
+
+
+@pytest.mark.parametrize("depth", [1, None], ids=["star", "mst"])
+def test_native_query_operators_on_special_words(depth):
+    rows = np.arange(64)
+    signals = [1. - 2. * (rows & mask != 0) for mask in (1, 2, 4, 8, 16, 32)]
+    signals.extend(signals[0] * signals[j] for j in range(1, 6))
+    chunk = np.repeat(np.column_stack([a + b for a, b in zip(signals, signals[1:])]), 2, axis=0)
+    chunk.view(np.uint64)[1:2 * len(SPECIAL_WORDS):2, 0] = SPECIAL_WORDS
+    values = np.vstack((chunk, chunk, chunk[:9]))
+    values = np.column_stack((values, np.repeat([0., 1., 0.], [len(chunk), len(chunk), 9])))
+    compressor = M2SCompressor(chunk_size=len(chunk), corr_threshold=0.45,
+                               enable_fallback=False, max_depth=depth)
+    stream = NativeQueryStream(compressor.encode(values))
+    raw = NativeRawColumns(values, len(chunk))
+    columns = np.arange(values.shape[1])
+
+    shared = independent = max_depth = 0
+    for i in range(stream.num_chunks):
+        _, _, parents = stream.chunk_info(i, parents=True)
+        for column in columns:
+            chain_depth = 0
+            while parents[column] >= 0:
+                column = parents[column]
+                chain_depth += 1
+            max_depth = max(max_depth, chain_depth)
+            independent += chain_depth + 1
+        shared += len(columns)
+    if depth == 1:
+        assert max_depth == 1
+    else:
+        assert max_depth >= 4
+    for reuse, expected_count in [(True, shared), (False, independent)]:
+        actual, stats = stream.scan_cols(columns, reuse_anchors=reuse)
+        _equal(actual, values.T)
+        assert stats.cols_decoded == expected_count
+        assert stats.cycles > 0 and stats.wall_s > 0
+        actual, _ = stream.scan_cols([0, 3], 1, 3, reuse_anchors=reuse)
+        _equal(actual, values[len(chunk):, [0, 3]].T)
+        sums, sum_stats = stream.sum_cols(columns, reuse_anchors=reuse)
+        _equal(sums, raw.sum_cols(columns)[0])
+        assert sum_stats.cols_decoded == expected_count
+        assert sum_stats.bytes_read == stats.bytes_read
+
+    predicate, target = values.shape[1] - 1, 3
+    for op, compare in enumerate((np.greater, np.greater_equal, np.less, np.less_equal)):
+        mask = compare(values[:, predicate], 1 if op % 2 else .5)
+        threshold = 1 if op % 2 else .5
+        result, stats = stream.filter_sum(predicate, target, threshold, op)
+        assert result == values[mask, target].sum()
+        assert stats.rows_matched == mask.sum()
+        assert stats.chunks_skipped == sum(
+            not mask[start:start + len(chunk)].any() for start in range(0, len(values), len(chunk))
+        )
+    _, no_match = stream.filter_sum(predicate, target, 2.)
+    _, filter_only = stream.scan_cols([predicate])
+    assert no_match.chunks_skipped == 3 and no_match.rows_matched == 0
+    assert no_match.cols_decoded == filter_only.cols_decoded
+    assert no_match.bytes_read == filter_only.bytes_read
+    same, same_stats = stream.filter_sum(predicate, predicate, .5)
+    assert same == len(chunk)
+    assert same_stats.cols_decoded == filter_only.cols_decoded
+    assert same_stats.bytes_read == filter_only.bytes_read
+    special, _ = stream.filter_sum(predicate, 0, .5)
+    assert np.isnan(special)
+
+    point_rows = np.r_[np.arange(len(chunk)), len(chunk), len(values) - 1]
+    point_cols = np.r_[np.zeros(len(chunk), dtype=int), 4, 5]
+    _equal(stream.point_batch(point_rows, point_cols)[0], values[point_rows, point_cols])
+    _equal(raw.point_batch(point_rows, point_cols)[0], values[point_rows, point_cols])
+    _equal(stream.slice(1, len(values) - 3, 0)[0], values[1:-3, 0])
+    _equal(raw.slice(1, len(values) - 3, 0)[0], values[1:-3, 0])
+    assert stream.slice(len(values), len(values), 0)[0].size == 0
+
+
+@pytest.mark.parametrize("codec", ["alp", "fpzip", "zstd", "routed"])
+def test_native_parallel_losslessness_and_ordered_sums(codec):
+    rng = np.random.default_rng(42)
+    values = rng.integers(-10000, 10001, (1029, 8)).astype(np.float64) / 8
+    values[:, 1] = values[:, 0] + 1.25
+    values.view(np.uint64)[::19, 7] = np.resize(SPECIAL_WORDS, len(values[::19]))
+    options = {} if codec == "routed" else dict(fixed_codec=codec, enable_router=False, enable_mv=False)
+    compressor = M2SCompressor(chunk_size=128, **options)
+    sequential = compressor.encode(values)
+    baseline = NativeQueryStream(sequential)
+    raw = NativeRawColumns(values, 128)
+    for threads in (1, 2, 4):
+        payload, encode_stats = encode_parallel(values, compressor, threads)
+        if threads == 1:
+            assert payload == sequential
+        stream = NativeQueryStream(payload)
+        restored, decode_stats = stream.decode_parallel(threads)
+        _equal(restored, values)
+        assert encode_stats.cycles > 0 and decode_stats.cycles > 0
+        assert decode_stats.cols_decoded == stream.num_chunks * values.shape[1]
+        for columns in (np.arange(values.shape[1]), [1, 3, 6]):
+            expected, _ = baseline.sum_cols(columns)
+            _equal(stream.sum_parallel(columns, threads)[0], expected)
+            _equal(raw.sum_parallel(columns, threads)[0], expected)
+        _equal(raw.scan_parallel(threads=threads)[0], values.T)
+
+
+def test_native_query_index_rejects_bad_framing():
+    stream = M2SCompressor(chunk_size=4).encode(np.zeros((5, 2)))
+    for invalid in (stream[:8], stream[:-1], stream + b"\0", b"M2S\x03" + stream[4:]):
+        with pytest.raises(ValueError, match="invalid native query stream"):
+            NativeQueryStream(invalid)
+
+
+def test_path_b_modular_special_values():
+    words = np.resize(SPECIAL_WORDS, 1024)
+    anchor = np.roll(words, 1).view(np.float64)
+    target = words.view(np.float64)
+    for allow_zstd in (False, True):
+        payload = encode_mv_b(anchor, target, allow_zstd_residual=allow_zstd)
+        assert (payload[16] >= 3) == allow_zstd
+        _equal(target, decode_mv_b(anchor, payload))
+
+
+@pytest.mark.parametrize("dataset", ["SDRBench_S3D_11ch", "SDRBench_Miranda_16ch"])
+def test_path_b_sdrbench_slice(dataset):
+    file = Path(__file__).resolve().parents[1] / "data/raw/high_precision" / f"{dataset}.npz"
+    if not file.is_file():
+        pytest.skip(f"{dataset} unavailable")
+    with np.load(file, allow_pickle=False) as archive:
+        values = archive["data"][:1024]
+    for j in range(1, values.shape[1]):
+        for allow_zstd in (False, True):
+            anchor, target = values[:, 0], values[:, j]
+            payload = encode_mv_b(anchor, target, allow_zstd_residual=allow_zstd)
+            _equal(target, decode_mv_b(anchor, payload))
+    codec = M2SCompressor()
+    _equal(values, codec.decode(codec.encode(values)))
+
+
+@pytest.mark.parametrize("python_router", [False, True])
+def test_chunk_mv_bypass_and_bandwidth_drop(python_router):
+    base = np.random.default_rng(61).integers(0, 100000, 1024).astype(np.float64)
+    values = base[:, None] + 3. * np.arange(128)
+    router = HybridBanditRouter(objective="e2e") if python_router else None
+    codec = M2SCompressor(objective="e2e", enable_mv_bypass=True, router=router)
+    rates = [1000.] * 16 + [1.] * 4
+    stream = codec.iter_encode([values] * len(rates), values.shape[1])
+    frames = [next(stream)]
+    bypassed = []
+    for rate in rates:
+        codec.set_bandwidth_mbps(rate)
+        graph_before = codec.stats["graph_s"]
+        frames.append(next(stream))
+        stats = codec.last_chunk_stats
+        bypassed.append(stats["mv_bypassed"])
+        if stats["mv_bypassed"]:
+            assert stats["mv_edge_activation_ratio"] == 0
+            assert codec.stats["graph_s"] == graph_before
+    assert bypassed[:2] == [0, 1]
+    assert bypassed[16] == 0
+    assert codec.last_chunk_stats["mv_edge_activation_ratio"] > 0
+    frames.extend(stream)
+    for chunk in codec.iter_decode(b"".join(frames)):
+        _equal(values, chunk)
+
+
+def test_low_bandwidth_mv_gate_skips_expensive_initial_probe():
+    # Use measured cost injection so process preemption cannot trigger the probe.
+    router = HybridBanditRouter(objective="e2e")
+    codec = M2SCompressor(objective="e2e", router=router)
+    features = np.zeros(6)
+    codec._mode_costs[0] = (.1, .001, 1, features, 1.)
+    codec._gate_chunk = 2
+    assert not codec._should_bypass(features, 10.)
+    assert codec._should_bypass(features, 20.)
+
+
+@pytest.mark.parametrize("mode", range(5))
+def test_path_b_modes_on_correlated_float64(mode):
+    rows = np.arange(1024)
+    anchor = 20. + (rows % 3) / 1024
+    blocks = np.repeat([0, 512, 32768, -8192] * 2, 128)
+    offsets = (np.zeros_like(rows), blocks, rows, blocks, rows)[mode]
+    target = (anchor.view(np.uint64) + offsets.astype(np.uint64)).view(np.float64)
+    payload = encode_mv_b(anchor, target, allow_zstd_residual=mode >= 3)
+    assert payload[16] == mode
+    _equal(target, decode_mv_b(anchor, payload))
+
+
+@pytest.mark.parametrize("python_router", [False, True])
+def test_path_b_residual_gate_after_live_bandwidth_switch(python_router):
+    rows = np.arange(1024, dtype=np.uint64)
+    anchor = np.sin(rows / 100.)
+    target = (anchor.view(np.uint64) + rows).view(np.float64)
+    values = np.column_stack((anchor, target))
+    router = HybridBanditRouter(objective="e2e") if python_router else None
+    codec = M2SCompressor(objective="e2e", router=router, enable_fallback=False,
+                          enable_mv_bypass=False)
+    stream = codec.iter_encode((values, values), 2)
+    frames = [next(stream)]
+    for rate, mode in ((50, 4), (100, 2)):
+        codec.set_bandwidth_mbps(rate)
+        frame = next(stream)
+        frames.append(frame)
+        tag, _, _, parent, offset, _ = _DIRECTORY.unpack_from(frame, _CHUNK.size + _DIRECTORY.size)
+        assert (tag, parent) == (PATH_B, 0)
+        assert frame[_CHUNK.size + 2 * _DIRECTORY.size + offset + 16] == mode
+    frames.extend(stream)
+    _equal(np.vstack((values, values)), codec.decode(b"".join(frames)))
