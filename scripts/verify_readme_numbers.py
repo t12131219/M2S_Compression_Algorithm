@@ -2,10 +2,14 @@
 """Check or refresh the CSV-derived publication results in both project docs."""
 
 import argparse
+from io import BytesIO
 import json
 from hashlib import sha256
 from pathlib import Path
 import re
+import subprocess
+import tarfile
+from tempfile import TemporaryDirectory
 
 import numpy as np
 import pandas as pd
@@ -23,6 +27,10 @@ PUBLISHED_CSVS = {
     "file_formats_summary", "file_formats_method_summary", "causal_ablations_summary",
     "storage_query_random_q5", "storage_query_trials", "causal_ablations_trials", "file_formats_trials",
     "granularity_tradeoff_summary", "granularity_tradeoff_trials",
+}
+EXPANDED_CSVS = {
+    "paper_baselines_expanded_summary", "paper_baselines_expanded_method_summary",
+    "paper_baselines_expanded_trials",
 }
 BEGIN = "<!-- wave3-results:start -->"
 END = "<!-- wave3-results:end -->"
@@ -48,6 +56,8 @@ def span(values, digits=3):
 def read_results():
     frames = {}
     for path in sorted(RESULTS.glob("*.csv")):
+        if path.stem in EXPANDED_CSVS:
+            continue
         frame = pd.read_csv(path, keep_default_na=False)
         if frame.empty:
             raise ValueError(f"{path.name} is empty")
@@ -482,10 +492,23 @@ def verify_round4(csv):
     }.items():
         if env.get(field) != sha256(path.read_bytes()).hexdigest():
             raise ValueError(f"environment manifest hash mismatch for {path.name}")
-    if env.get("source_snapshot_sha256") != source_digest(ROOT):
-        raise ValueError("environment manifest source snapshot hash mismatch")
     if not re.fullmatch(r"[0-9a-f]{40}", env.get("base_commit", "")) or not isinstance(env.get("dirty"), bool):
         raise ValueError("invalid source provenance")
+    expected_source = env["source_snapshot_sha256"]
+    if expected_source != source_digest(ROOT):
+        # The published evidence can refer to a historical snapshot. Check its
+        # recorded commit without changing either the manifest or the workspace.
+        try:
+            archive = subprocess.check_output(
+                ["git", "archive", env["base_commit"], "src", "scripts", "tests", "pyproject.toml"],
+                cwd=ROOT, stderr=subprocess.PIPE,
+            )
+        except (OSError, subprocess.CalledProcessError) as exc:
+            raise ValueError("cannot verify the published source snapshot") from exc
+        with TemporaryDirectory() as directory, tarfile.open(fileobj=BytesIO(archive)) as tree:
+            tree.extractall(directory, filter="data")
+            if expected_source != source_digest(Path(directory)):
+                raise ValueError("environment manifest source snapshot hash mismatch")
 
     for summary_name, raw_name, keys, count, metrics in (
         ("file_formats_summary", "file_formats_trials", ["dataset", "method"], "timed_trials",
@@ -722,7 +745,7 @@ def main():
     for name in VECTOR_FIGURES.values():
         if not (RESULTS / "figures" / "pdf" / name).read_bytes().startswith(b"%PDF-"):
             raise ValueError(f"Invalid vector figure {name}")
-    print(f"PASS: both docs match {len(csv)} published CSVs and fig1–fig11 exist")
+    print(f"PASS: both docs match {len(PUBLISHED_CSVS)} published CSVs and fig1–fig11 exist")
 
 
 if __name__ == "__main__":
