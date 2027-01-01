@@ -1,0 +1,164 @@
+{
+  "schema_version": 1,
+  "dtype": "IEEE-754 binary64",
+  "sha256_definition": "C-order little-endian matrix bytes, excluding the NPY header",
+  "datasets": {
+    "PublicBI_MLB": {
+      "path": "data/raw/paper_suite_clean/PublicBI_MLB.npy",
+      "shape": [
+        78315,
+        40
+      ],
+      "dtype": "<f8",
+      "raw_bytes": 25060800,
+      "sha256": "ea048f680966dface7dae5d82027892eb1db21bf7ac37446f5c14403a85235f0",
+      "npy_sha256": "4c4a83bb48497f8c70b27efc89017ef2c65a343bbfe50be9b1d0469f897d0167",
+      "source": "Public BI Benchmark, MLB table 1",
+      "source_path": "data/raw/paper_suite/MLB_1.csv.bz2",
+      "source_sha256": "ee207a8c382a780b15ba9b1579c880aec34fd40e2de94ba3933a41bebb8be74c",
+      "source_url": "https://event.cwi.nl/da/PublicBIbenchmark/MLB/MLB_1.csv.bz2"
+    },
+    "PublicBI_Arade": {
+      "path": "data/raw/paper_suite_clean/PublicBI_Arade.npy",
+      "shape": [
+        262144,
+        6
+      ],
+      "dtype": "<f8",
+      "raw_bytes": 12582912,
+      "sha256": "b47800f4d140e4908abcaed7d555863c3bc9f8ea251a6966acf3bd864a0468c4",
+      "npy_sha256": "9e1d2687695e733e8389a88e9e2647beca581b17e2dc37367dac63168fa40d60",
+      "source": "Public BI Benchmark, Arade table 1, staged 262,144-row extract",
+      "source_path": "data/raw/paper_suite/Arade_1_262k.csv",
+      "source_sha256": "8ee72c7e0284347ed02c72a48c4c77f49bb96367506339d478fe76c10a7d4d55",
+      "source_url": "https://event.cwi.nl/da/PublicBIbenchmark/Arade/Arade_1.csv.bz2"
+    },
+    "PublicBI_Medicare1": {
+      "path": "data/raw/paper_suite_clean/PublicBI_Medicare1.npy",
+      "shape": [
+        262144,
+        16
+      ],
+      "dtype": "<f8",
+      "raw_bytes": 33554432,
+      "sha256": "1b8b2d9080103b544b15f78ab835270dd4e3193f92874c82385a4435915800cc",
+      "npy_sha256": "8f7b277287e718ed22482727c015c87fc02c013e6a65fde224512fc2e5143cc1",
+      "source": "Public BI Benchmark, Medicare1 table 1, staged 262,144-row extract",
+      "source_path": "data/raw/paper_suite/Medicare1_1_262k.csv",
+      "source_sha256": "631973fbe24ceae22aa41d595a97fdfddd2c129be9dfce5ce8766176ce8583f6",
+      "source_url": "https://event.cwi.nl/da/PublicBIbenchmark/Medicare1/Medicare1_1.csv.bz2"
+    },
+    "PublicBI_CMSprovider": {
+      "path": "data/raw/paper_suite_clean/PublicBI_CMSprovider.npy",
+      "shape": [
+        262144,
+        13
+      ],
+      "dtype": "<f8",
+      "raw_bytes": 27262976,
+      "sha256": "f76df6e2bd8dce377b5e100dee1334344dd37cbc30e405a5a48311c0d533a432",
+      "npy_sha256": "30f91ec53f14fbd739b3d55fe343f96fad790f270a0da607c8a477ca627d73ba",
+      "source": "Public BI Benchmark, CMSprovider table 1, staged 262,144-row extract",
+      "source_path": "data/raw/paper_suite/CMSprovider_1_262k.csv",
+      "source_sha256": "483e0addcbbc88212d0ee5354a7a18755a7fff7522bd5669efd2696dca46c086",
+      "source_url": "https://event.cwi.nl/da/PublicBIbenchmark/CMSprovider/CMSprovider_1.csv.bz2"
+    },
+    "PublicBI_CommonGovernment": {
+      "path": "data/raw/paper_suite_clean/PublicBI_CommonGovernment.npy",
+      "shape": [
+        262144,
+        27
+      ],
+      "dtype": "<f8",
+      "raw_bytes": 56623104,
+      "sha256": "4c52080bcabf5aac468a6483c2eb58b13ba06a5ab29d3ecb7adf18a68ff4c8ef",
+      "npy_sha256": "fc69a967df3df616627380d4c9007c92005d40d5ead7c4993836efb356a77b6d",
+      "source": "Public BI Benchmark, CommonGovernment table 1, staged 262,144-row extract",
+      "source_path": "data/raw/paper_suite/CommonGovernment_1_262k.csv",
+      "source_sha256": "62813ed8869b1211c43ec0d8811044e0d053c5d838ce758016713acb7d2ea4ee",
+      "source_url": "https://event.cwi.nl/da/PublicBIbenchmark/CommonGovernment/CommonGovernment_1.csv.bz2"
+    },
+    "UCIHouseholdPower": {
+      "path": "data/raw/paper_suite_clean/UCIHouseholdPower.npy",
+      "shape": [
+        2049280,
+        7
+      ],
+      "dtype": "<f8",
+      "raw_bytes": 114759680,
+      "sha256": "86291a6eeb1077e03c54e5637d1438ae84a8d819831dbd8ede40d90c8449ce45",
+      "npy_sha256": "a6004aa1370fb4fb19be3c97e869c1bc3f8101531559bacc1695cb8de375cafa",
+      "source": "UCI Individual Household Electric Power Consumption",
+      "source_path": "data/raw/paper_suite/uci_household_power.zip",
+      "source_sha256": "9f84b46ade8a2d8e1286ec4b2b6c2987a45a755c59f263be3b3b3d10dfbda3ff",
+      "source_url": "https://archive.ics.uci.edu/dataset/235",
+      "archive_member": "household_power_consumption.txt"
+    },
+    "UCIMetroPT3": {
+      "path": "data/raw/paper_suite_clean/UCIMetroPT3.npy",
+      "shape": [
+        1516948,
+        15
+      ],
+      "dtype": "<f8",
+      "raw_bytes": 182033760,
+      "sha256": "e79beaedf79e5098e571249941c67dcd95dfbff1c216afea3b0ead5c2e93212e",
+      "npy_sha256": "7474ccaec45f278e1a10c07b7cbb364eaa6713c5e9c99b1951823cc12cb10349",
+      "source": "UCI MetroPT-3",
+      "source_path": "data/raw/paper_suite/uci_metropt3.zip",
+      "source_sha256": "aab991a970e58210de853bb8078ce0e63abb4d9412fdc5c79792dae3d8e1721a",
+      "source_url": "https://archive.ics.uci.edu/dataset/791",
+      "archive_member": "MetroPT3(AirCompressor).csv"
+    },
+    "UCIGasDynamic": {
+      "path": "data/raw/paper_suite_clean/UCIGasDynamic.npy",
+      "shape": [
+        1048576,
+        18
+      ],
+      "dtype": "<f8",
+      "raw_bytes": 150994944,
+      "sha256": "ba75bc7034737138fcd682117fb3936e2f835bb6964cea4a9d91e137db83f8ba",
+      "npy_sha256": "ef587a50fc956985693f663d27d064cc91e730777de1e2d1340d9f5425c29a24",
+      "source": "UCI Gas Sensor Array Under Dynamic Gas Mixtures",
+      "source_path": "data/raw/paper_suite/uci_gas_dynamic.zip",
+      "source_sha256": "8b6323b801363e11343ba1a5a7718e76666b715e753b3a40dbdfd1838d953fe7",
+      "source_url": "https://archive.ics.uci.edu/dataset/322",
+      "archive_member": "ethylene_CO.txt"
+    }
+  },
+  "third_party": {
+    "FastLanes": {
+      "repository": "https://github.com/cwida/FastLanes.git",
+      "commit": "916286313e0c0a43ee6f990a098b1727b36e1a76"
+    },
+    "ndzip": {
+      "repository": "https://github.com/celerity/ndzip.git",
+      "commit": "ff4e6702bf0abb86d4aeef8249bd30344dfeef75"
+    },
+    "camel": {
+      "repository": "https://github.com/yoyo185644/camel.git",
+      "commit": "c4b55c2226163b0bfb6c330aa78b7c0a97d872b3"
+    },
+    "C3": {
+      "repository": "https://github.com/cwida/C3.git",
+      "commit": "9539bcf5e28d428a68c402f5832fa6c29078226d"
+    },
+    "btrblocks": {
+      "repository": "https://github.com/maxi-k/btrblocks.git",
+      "commit": "c950c3c01c1fbf91007936b05781d431a29a60d3"
+    },
+    "NeaTS": {
+      "repository": "https://github.com/and-gue/NeaTS.git",
+      "commit": "2d804ff492e45222e841dc1a50904476fa64f4a0"
+    },
+    "LeCo": {
+      "repository": "https://github.com/yhliu918/Learn-to-Compress.git",
+      "commit": "28bf8bf3d0dd721baa2d6c714d8b454529af41aa"
+    },
+    "ebi": {
+      "repository": "https://github.com/lemolatoon/ebi.git",
+      "commit": "a2586a5e3b5b686f21faa1cb0e9e20bc97f835bf"
+    }
+  }
+}

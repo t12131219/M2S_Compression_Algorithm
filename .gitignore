@@ -35,3 +35,4 @@ dist/
 .idea/
 
 /src/m2s_compress/codecs/native/.fpzip_build/
+/src/m2s_compress/codecs/native/.paper_baselines_build/

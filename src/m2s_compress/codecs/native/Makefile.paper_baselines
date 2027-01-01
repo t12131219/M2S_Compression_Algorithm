@@ -1,0 +1,51 @@
+CXX := g++
+THIRD_PARTY := ../../../../third_party
+FLS := $(THIRD_PARTY)/FastLanes
+NDZIP := $(THIRD_PARTY)/ndzip
+FLS_ARCHIVE := $(FLS)/build/src/libFastLanes.a
+BUILD := .paper_baselines_build
+FLAGS := -O3 -mavx2 -mfma -fPIC -fno-fast-math -ffp-contract=off -fno-strict-aliasing -fwrapv
+INCLUDES := -I$(FLS)/src/include -I$(FLS)/alp/include -I$(NDZIP)/include
+OBJECTS := $(addprefix $(BUILD)/,paper_baselines_c_api.o connection.o common.o cpu_factory.o fpc.o spdp.o)
+
+libm2s_paper_baselines.so: $(OBJECTS) $(FLS_ARCHIVE) Makefile.paper_baselines
+	$(CXX) -shared -Wl,-z,defs -Wl,-Bsymbolic -Wl,--exclude-libs,ALL $(OBJECTS) $(FLS_ARCHIVE) -pthread -o $@.tmp
+	mv $@.tmp $@
+
+$(BUILD):
+	mkdir -p $@
+
+# Upstream normally creates a new file. A Linux memfd is already open and empty.
+$(BUILD)/connection.cpp: $(FLS)/src/connection.cpp Makefile.paper_baselines | $(BUILD)
+	sed 's/if (exists(file_path))/if (exists(file_path) \&\& !file_path.string().starts_with("\/proc\/self\/fd\/"))/' $< > $@
+
+$(BUILD)/connection.o: $(BUILD)/connection.cpp
+	$(CXX) $(INCLUDES) $(FLAGS) -std=c++20 -DNDEBUG -c $< -o $@
+
+$(BUILD)/paper_baselines_c_api.o: paper_baselines_c_api.cpp paper_baselines/camel_lossless.hpp Makefile.paper_baselines | $(BUILD)
+	$(CXX) $(INCLUDES) $(FLAGS) -std=c++20 -c $< -o $@
+
+$(BUILD)/%.o: $(NDZIP)/src/ndzip/%.cc $(wildcard $(NDZIP)/src/ndzip/*.hh $(NDZIP)/src/ndzip/*.inl $(NDZIP)/include/ndzip/*.hh) Makefile.paper_baselines | $(BUILD)
+	$(CXX) $(INCLUDES) $(FLAGS) -std=c++20 -DNDEBUG -c $< -o $@
+
+$(BUILD)/fpc.o: $(NDZIP)/contrib/fpc/fpc.c Makefile.paper_baselines | $(BUILD)
+	$(CC) $(FLAGS) -c $< -o $@
+
+$(BUILD)/spdp.o: $(NDZIP)/contrib/spdp/SPDP_11.c $(NDZIP)/contrib/spdp/SPDP_11.h Makefile.paper_baselines | $(BUILD)
+	$(CC) $(FLAGS) -c $< -o $@
+
+.PHONY: clean
+clean:
+	rm -rf $(BUILD) libm2s_paper_baselines.so
+
+NDZIP_TYPES := float double
+NDZIP_DIMS := 1 2 3
+NDZIP_INSTANCES := $(foreach type,$(NDZIP_TYPES),$(foreach dim,$(NDZIP_DIMS),$(BUILD)/ndzip_$(type)_$(dim).o))
+libm2s_paper_baselines.so: $(NDZIP_INSTANCES)
+OBJECTS += $(NDZIP_INSTANCES)
+
+define ndzip_instance
+$(BUILD)/ndzip_$(1)_$(2).o: $(NDZIP)/src/ndzip/cpu_codec.inl $(NDZIP)/src/ndzip/common.hh Makefile.paper_baselines | $(BUILD)
+	$$(CXX) $$(INCLUDES) $$(FLAGS) -std=c++20 -DNDEBUG -DSPLIT_CONFIGURATION_cpu_encoder -DDATA_TYPE=$(1) -DDIMENSIONS=$(2) -x c++ -c $$< -o $$@
+endef
+$(foreach type,$(NDZIP_TYPES),$(foreach dim,$(NDZIP_DIMS),$(eval $(call ndzip_instance,$(type),$(dim)))))

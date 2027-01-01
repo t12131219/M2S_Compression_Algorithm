@@ -33,6 +33,10 @@ RAW_FILES = {
     "UCIHARInertial": "uci_har_inertial.csv",
 }
 DATASETS = (*RAW_FILES, "SyntheticDrift")
+PAPER_SUITE_DATASETS = (
+    "PublicBI_MLB", "PublicBI_Arade", "PublicBI_Medicare1", "PublicBI_CMSprovider",
+    "PublicBI_CommonGovernment", "UCIHouseholdPower", "UCIMetroPT3", "UCIGasDynamic",
+)
 # Standardized channel counts for the supplied datasets.
 _CHANNEL_COUNTS = {
     "ETTh1": 7, "ETTm1": 7, "ETTh2": 7, "ETTm2": 7,
@@ -152,11 +156,24 @@ def benchmark_row_limit(name, config):
     return budget_rows if limit is None else min(limit, budget_rows)
 
 
+def load_paper_suite_dataset(name, *, raw_dir=RAW_DIR):
+    """Memory-map a staged, normalized binary64 paper dataset read-only."""
+    if name not in PAPER_SUITE_DATASETS:
+        raise KeyError(name)
+    path = Path(raw_dir) / "paper_suite_clean" / f"{name}.npy"
+    values = np.load(path, mmap_mode="r", allow_pickle=False)
+    if values.ndim != 2 or values.dtype != np.dtype("<f8") or not values.flags.c_contiguous:
+        raise ValueError(f"invalid paper suite matrix in {path}")
+    return values
+
+
 def load_dataset(name, *, raw_dir=RAW_DIR, cache_dir=PROCESSED_DIR, seed=42, max_rows=None):
     if max_rows is not None and max_rows < 0:
         raise ValueError("max_rows must be nonnegative")
     if name == "SyntheticDrift":
         return synthetic_drift(seed, cache_dir=cache_dir)[:max_rows]
+    if name in PAPER_SUITE_DATASETS:
+        return load_paper_suite_dataset(name, raw_dir=raw_dir)[:max_rows]
     path = Path(raw_dir) / RAW_FILES[name]
     if name == "ElectricityLD" and not path.is_file():
         unpacked = Path(raw_dir).parent / "tmp" / "electricityloaddiagrams20112014" / path.name
