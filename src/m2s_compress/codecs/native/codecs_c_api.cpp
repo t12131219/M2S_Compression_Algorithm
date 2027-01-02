@@ -247,9 +247,12 @@ extern "C" int m2s_encode_chunk_native(NativeChunkEngine* engine, const double* 
 namespace {
 struct DecodeWorkspace {
     std::vector<DirectoryEntry> entries;
-    std::vector<uint8_t> state, scratch;
+    std::vector<uint8_t> state;
     std::vector<size_t> chain;
     std::vector<U> columns;
+    ResidualDecodeScratch scratch;
+    std::vector<AnchorDecodeEntry> anchors;
+    uint32_t epoch = 0;
 };
 
 void decode_chunk_into(const uint8_t* input, size_t size, size_t cols, size_t rows,
@@ -260,6 +263,11 @@ void decode_chunk_into(const uint8_t* input, size_t size, size_t cols, size_t ro
     ws.state.assign(cols, 0);
     ws.chain.clear();
     ws.columns.resize(rows * cols);
+    if (ws.anchors.size() < cols) ws.anchors.resize(cols);
+    if (++ws.epoch == 0) {
+        for (auto& a : ws.anchors) a.epoch = 0;
+        ws.epoch = 1;
+    }
     size_t offset = 0;
     for (size_t j = 0; j < cols; ++j) {
         ws.entries[j] = frame.entry(j);
@@ -280,7 +288,9 @@ void decode_chunk_into(const uint8_t* input, size_t size, size_t cols, size_t ro
             size_t index = *it;
             auto entry = ws.entries[index];
             const U* anchor = entry.parent < 0 ? nullptr : ws.columns.data() + size_t(entry.parent) * rows;
-            frame.decode(entry, anchor, ws.columns.data() + index * rows, ws.scratch);
+            AnchorDecodeEntry* anchor_cache = entry.parent < 0 ? nullptr : &ws.anchors[size_t(entry.parent)];
+            frame.decode(entry, anchor, ws.columns.data() + index * rows,
+                         ws.scratch, anchor_cache, ws.epoch);
             ws.state[index] = 2;
         }
         ws.chain.clear();
@@ -350,7 +360,7 @@ extern "C" int m2s_engine_encode_stream(const EngineConfig* config, const double
 extern "C" int m2s_decode_chunk_native(const uint8_t* input, size_t size, size_t cols,
                                       size_t rows, U* output, int zone_map) noexcept {
     try {
-        DecodeWorkspace ws;
+        static thread_local DecodeWorkspace ws;
         decode_chunk_into(input, size, cols, rows, output, zone_map, ws);
         return 0;
     } catch (...) { return -1; }
@@ -362,28 +372,35 @@ extern "C" int m2s_decode_column_native(const uint8_t* input, size_t size, size_
     try {
         ChunkFrame frame(input, size, cols, zone_map);
         require(frame.rows == rows && column < cols);
-        std::vector<DirectoryEntry> chain;
-        std::unordered_set<int32_t> visited;
+        std::array<DirectoryEntry, 2> short_chain;
+        static thread_local std::vector<DirectoryEntry> tail;
+        tail.clear();
+        size_t length = 0;
         size_t read = 8;
         for (int32_t j = int32_t(column); j != -1;) {
-            require(visited.insert(j).second);
+            require(length < cols);
             auto entry = frame.entry(j);
-            chain.push_back(entry);
+            if (length < short_chain.size()) short_chain[length] = entry;
+            else tail.push_back(entry);
+            ++length;
             read += sizeof(entry) + entry.length;
             j = entry.parent;
         }
-        std::vector<uint8_t> scratch;
-        std::vector<U> temporary(chain.size() > 1 ? rows : 0);
-        U* dest = chain.size() % 2 ? output : temporary.data();
+        static thread_local ResidualDecodeScratch scratch;
+        static thread_local std::vector<U> temporary;
+        if (length > 1) temporary.resize(rows);
+        U* dest = (length & 1) ? output : temporary.data();
         U* other = dest == output ? temporary.data() : output;
         const U* anchor = nullptr;
-        for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
-            frame.decode(*it, anchor, dest, scratch);
+        for (size_t idx = length; idx-- > 0;) {
+            const auto entry = idx < short_chain.size()
+                ? short_chain[idx] : tail[idx - short_chain.size()];
+            frame.decode(entry, anchor, dest, scratch);
             anchor = dest;
             std::swap(dest, other);
         }
         *bytes_read = read;
-        *columns_decoded = chain.size();
+        *columns_decoded = length;
         return 0;
     } catch (...) { return -1; }
 }

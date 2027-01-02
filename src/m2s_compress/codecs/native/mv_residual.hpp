@@ -155,11 +155,155 @@ inline void mv_a_encode(BitWriter& out, const U* anchor, const U* target, size_t
     pack_patches(out, patches, index_width);
     if (timing) timing->pack_s += ResidualTiming::elapsed(start);
 }
-inline void mv_a_decode(BitReader& in, const U* anchor, U* target, size_t n, bool legacy = false) {
+struct AnchorDecodeEntry {
+    uint32_t epoch = 0;
+    uint8_t exponent = 0xFF;
+    bool all_valid = false;
+    double max_abs_x = 0.0;
+    std::vector<double> x_f64;
+
+    void prepare(const U* anchor, size_t n, unsigned ea, uint32_t cur_epoch) {
+        if (epoch == cur_epoch && exponent == ea && x_f64.size() == n) return;
+        epoch = cur_epoch;
+        exponent = uint8_t(ea);
+        x_f64.resize(n);
+        const __m256d factor = _mm256_set1_pd(powers[ea]);
+        const __m256d sign_mask = _mm256_set1_pd(-0.);
+        const __m256d half = _mm256_set1_pd(.5);
+        const __m256d one_d = _mm256_set1_pd(1.);
+        const __m256d low_bound = _mm256_set1_pd(-0x1p63);
+        const __m256d high_bound = _mm256_set1_pd(0x1p63);
+        const __m256i exp_mask = _mm256_set1_epi64x(0x7ff0000000000000LL);
+        const __m256i zero = _mm256_setzero_si256();
+        const __m256i all_ones = _mm256_set1_epi64x(-1);
+        __m256d max_v = _mm256_setzero_pd();
+        int ok = 0xF;
+        size_t i = 0;
+        double* dst = x_f64.data();
+        for (; i + 4 <= n; i += 4) {
+            __m256i w = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(anchor + i));
+            __m256i exp = _mm256_and_si256(w, exp_mask);
+            __m256i invalid = _mm256_or_si256(_mm256_cmpeq_epi64(exp, zero), _mm256_cmpeq_epi64(exp, exp_mask));
+            __m256i valid = _mm256_or_si256(_mm256_andnot_si256(invalid, all_ones), _mm256_cmpeq_epi64(w, zero));
+            __m256d raw0 = _mm256_castsi256_pd(_mm256_and_si256(w, valid));
+            // Exclude |raw| > 2^63 before scaling so raw * 10^ea never overflows to Inf (no FE_OVERFLOW/FE_INVALID).
+            __m256d in_range = _mm256_cmp_pd(_mm256_andnot_pd(sign_mask, raw0), high_bound, _CMP_LE_OQ);
+            __m256d valid_d = _mm256_and_pd(_mm256_castsi256_pd(valid), in_range);
+            __m256d raw = _mm256_and_pd(raw0, in_range);
+            __m256d sc = _mm256_mul_pd(raw, factor);
+            __m256d trunc = _mm256_round_pd(sc, _MM_FROUND_TO_ZERO | _MM_FROUND_NO_EXC);
+            __m256d frac = _mm256_andnot_pd(sign_mask, _mm256_sub_pd(sc, trunc));
+            __m256d up = _mm256_cmp_pd(frac, half, _CMP_GE_OQ);
+            __m256d inc = _mm256_or_pd(_mm256_and_pd(sc, sign_mask), one_d);
+            __m256d rounded = _mm256_add_pd(trunc, _mm256_and_pd(inc, up));
+            __m256d lo = _mm256_cmp_pd(rounded, low_bound, _CMP_GE_OQ);
+            __m256d hi = _mm256_cmp_pd(rounded, high_bound, _CMP_LT_OQ);
+            __m256d rt = _mm256_cmp_pd(raw, _mm256_div_pd(rounded, factor), _CMP_EQ_OQ);
+            ok &= _mm256_movemask_pd(_mm256_and_pd(valid_d, _mm256_and_pd(rt, _mm256_and_pd(lo, hi))));
+            _mm256_storeu_pd(dst + i, rounded);
+            max_v = _mm256_max_pd(max_v, _mm256_andnot_pd(sign_mask, rounded));
+        }
+        alignas(32) double lanes[4];
+        _mm256_store_pd(lanes, max_v);
+        double max_abs = std::max(std::max(lanes[0], lanes[1]), std::max(lanes[2], lanes[3]));
+        bool valid_all = (ok == 0xF);
+        for (; i < n; ++i) {
+            I xi = 0;
+            if (!scaled(anchor[i], ea, 0, xi)) {
+                valid_all = false;
+                dst[i] = 0.0;
+            } else {
+                double xd = double(xi);
+                dst[i] = xd;
+                max_abs = std::max(max_abs, std::abs(xd));
+            }
+        }
+        all_valid = valid_all;
+        max_abs_x = max_abs;
+    }
+};
+
+inline bool residuals_fit_50bit(const I* residuals, size_t n) {
+    const __m256i bias = _mm256_set1_epi64x(1LL << 50);
+    __m256i acc = _mm256_setzero_si256();
+    size_t i = 0;
+    for (; i + 4 <= n; i += 4) {
+        __m256i v = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(residuals + i));
+        acc = _mm256_or_si256(acc, _mm256_add_epi64(v, bias));
+    }
+    alignas(32) U lanes[4];
+    _mm256_store_si256(reinterpret_cast<__m256i*>(lanes), acc);
+    U combined = lanes[0] | lanes[1] | lanes[2] | lanes[3];
+    for (; i < n; ++i) combined |= U(residuals[i]) + (U(1) << 50);
+    return (combined >> 51) == 0;
+}
+
+inline void mv_a_decode_with_scratch(BitReader& in, const U* anchor, U* target, size_t n,
+                                     ResidualDecodeScratch& scratch,
+                                     AnchorDecodeEntry* anchor_cache = nullptr,
+                                     uint32_t anchor_epoch = 1, bool legacy = false) {
     unsigned ea = in.get(4), et = in.get(4);
     I p = signed_word(in.get(64)), b = signed_word(in.get(64));
-    auto residuals = legacy ? unpack_for(in, n) : unpack_residuals(in, n, false);
-    auto patches = read_patches(in, n, width(n - 1));
+    if (legacy) unpack_for_into(in, n, scratch.residuals);
+    else unpack_residuals_into(in, n, false, scratch);
+    read_patches_into(in, n, scratch.patches, width(n - 1));
+    const I* res = scratch.residuals.data();
+    const auto& patches = scratch.patches;
+
+    const bool p_b_safe = p != std::numeric_limits<I>::min() && b != std::numeric_limits<I>::min();
+    const U abs_p = p_b_safe ? U(p < 0 ? -p : p) : U(1) << 63;
+    const U abs_b = p_b_safe ? U(b < 0 ? -b : b) : U(1) << 63;
+
+    AnchorDecodeEntry local_entry;
+    AnchorDecodeEntry* entry = nullptr;
+    if (p_b_safe && abs_b <= (U(1) << 50) && n >= 4) {
+        entry = anchor_cache ? anchor_cache : &local_entry;
+        entry->prepare(anchor, n, ea, anchor_cache ? anchor_epoch : 1u);
+    }
+    if (entry && entry->all_valid && entry->max_abs_x <= 0x1p52 &&
+        Wide(abs_p) * Wide(U(entry->max_abs_x)) <= (Wide(1) << 53) &&
+        residuals_fit_50bit(res, n)) {
+        const double* x_f64 = entry->x_f64.data();
+        const __m256d p_v = _mm256_set1_pd(double(p));
+        const __m256d inv_4096 = _mm256_set1_pd(1.0 / 4096.0);
+        const __m256d b_v = _mm256_set1_pd(double(b));
+        const __m256i magic_i = _mm256_set1_epi64x(0x4338000000000000LL);
+        const __m256d magic_d = _mm256_set1_pd(6755399441055744.0);
+        const __m256d zero_d = _mm256_setzero_pd();
+        const __m256d sign_mask = _mm256_set1_pd(-0.0);
+        auto canonicalize_zero = [&](__m256d v) {
+            return _mm256_andnot_pd(_mm256_and_pd(_mm256_cmp_pd(v, zero_d, _CMP_EQ_OQ), sign_mask), v);
+        };
+        size_t i = 0;
+        if (et == 0) {
+            for (; i + 4 <= n; i += 4) {
+                __m256d xv = _mm256_loadu_pd(x_f64 + i);
+                __m256d pred = _mm256_add_pd(_mm256_floor_pd(_mm256_mul_pd(_mm256_mul_pd(p_v, xv), inv_4096)), b_v);
+                __m256i rv = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(res + i));
+                __m256d r_f64 = _mm256_sub_pd(_mm256_castsi256_pd(_mm256_add_epi64(rv, magic_i)), magic_d);
+                __m256d y_f64 = canonicalize_zero(_mm256_add_pd(pred, r_f64));
+                _mm256_storeu_pd(reinterpret_cast<double*>(target + i), y_f64);
+            }
+        } else {
+            const __m256d denom_v = _mm256_set1_pd(powers[et]);
+            for (; i + 4 <= n; i += 4) {
+                __m256d xv = _mm256_loadu_pd(x_f64 + i);
+                __m256d pred = _mm256_add_pd(_mm256_floor_pd(_mm256_mul_pd(_mm256_mul_pd(p_v, xv), inv_4096)), b_v);
+                __m256i rv = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(res + i));
+                __m256d r_f64 = _mm256_sub_pd(_mm256_castsi256_pd(_mm256_add_epi64(rv, magic_i)), magic_d);
+                __m256d y_f64 = _mm256_div_pd(canonicalize_zero(_mm256_add_pd(pred, r_f64)), denom_v);
+                _mm256_storeu_pd(reinterpret_cast<double*>(target + i), y_f64);
+            }
+        }
+        for (; i < n; ++i) {
+            double y_f64 = (std::floor((double(p) * x_f64[i]) * (1.0 / 4096.0)) + double(b)) + double(res[i]);
+            if (y_f64 == 0.0) y_f64 = 0.0;
+            target[i] = bits(et == 0 ? y_f64 : y_f64 / powers[et]);
+        }
+        for (const auto& pt : patches) target[pt.index] = pt.raw;
+        return;
+    }
+
     size_t patch = 0;
     for (size_t i = 0; i < n; ++i) {
         if (patch < patches.size() && i == patches[patch].index) {
@@ -168,15 +312,22 @@ inline void mv_a_decode(BitReader& in, const U* anchor, U* target, size_t n, boo
         }
         I x;
         require(scaled(anchor[i], ea, 0, x));
-        Wide y = affine_int(p, x, b) + residuals[i];
+        Wide y = affine_int(p, x, b) + res[i];
         require(fits_i64(y));
         target[i] = bits(unscale(I(y), et));
     }
 }
 
+inline void mv_a_decode(BitReader& in, const U* anchor, U* target, size_t n, bool legacy = false) {
+    ResidualDecodeScratch scratch;
+    mv_a_decode_with_scratch(in, anchor, target, n, scratch, nullptr, 1, legacy);
+}
+
 constexpr U sign = U(1) << 63;
 inline U ordered(U raw) { return raw & sign ? ~raw : raw ^ sign; }
 inline U unordered(U word) { return word & sign ? word ^ sign : ~word; }
+// Disable FMA contraction so Path B prediction matches bit-for-bit across architectures/builds.
+#pragma STDC FP_CONTRACT OFF
 inline U predict(U anchor, double alpha, double beta) {
     double estimate = alpha * value(anchor) + beta;
     // NaN prediction payloads are unspecified by IEEE-754. Keep the
@@ -229,12 +380,42 @@ inline void mv_b_encode(BitWriter& out, const U* anchor, const U* target, size_t
     pack_residuals(out, residuals, true, 0, allow_zstd_residual);
     if (timing) timing->pack_s += ResidualTiming::elapsed(start);
 }
-inline void mv_b_decode(BitReader& in, const U* anchor, U* target, size_t n, bool legacy = false) {
+inline void mv_b_decode_with_scratch(BitReader& in, const U* anchor, U* target, size_t n,
+                                     ResidualDecodeScratch& scratch, bool legacy = false) {
     double alpha = value(in.get(64)), beta = value(in.get(64));
-    auto residuals = legacy ? unpack_for(in, n) : unpack_residuals(in, n, true);
-    for (size_t i = 0; i < n; ++i) {
-        U diff = unzigzag(U(residuals[i]) ^ sign);
+    if (legacy) unpack_for_into(in, n, scratch.residuals);
+    else unpack_residuals_into(in, n, true, scratch);
+    const I* res = scratch.residuals.data();
+    const __m256d alpha_v = _mm256_set1_pd(alpha), beta_v = _mm256_set1_pd(beta);
+    const __m256d nan_v = _mm256_castsi256_pd(_mm256_set1_epi64x(0x7ff8000000000000LL));
+    const __m256i sign_bits = _mm256_set1_epi64x(INT64_MIN);
+    const __m256i zero = _mm256_setzero_si256();
+    const __m256i one = _mm256_set1_epi64x(1);
+    const __m256i all_ones = _mm256_set1_epi64x(-1);
+    size_t i = 0;
+    for (; i + 4 <= n; i += 4) {
+        __m256i x = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(anchor + i));
+        __m256i r = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(res + i));
+        __m256i u = _mm256_xor_si256(r, sign_bits);
+        __m256i lsb = _mm256_and_si256(u, one);
+        __m256i diff = _mm256_xor_si256(_mm256_srli_epi64(u, 1), _mm256_sub_epi64(zero, lsb));
+        __m256d pred = _mm256_add_pd(_mm256_mul_pd(alpha_v, _mm256_castsi256_pd(x)), beta_v);
+        pred = _mm256_blendv_pd(pred, nan_v, _mm256_cmp_pd(pred, pred, _CMP_UNORD_Q));
+        __m256i pred_i = _mm256_castpd_si256(pred);
+        __m256i pred_neg = _mm256_cmpgt_epi64(zero, pred_i);
+        __m256i pred_ord = _mm256_xor_si256(pred_i, _mm256_or_si256(pred_neg, sign_bits));
+        __m256i ord_y = _mm256_add_epi64(pred_ord, diff);
+        __m256i ord_neg = _mm256_cmpgt_epi64(zero, ord_y);
+        __m256i raw_y = _mm256_xor_si256(ord_y, _mm256_or_si256(_mm256_andnot_si256(ord_neg, all_ones), sign_bits));
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(target + i), raw_y);
+    }
+    for (; i < n; ++i) {
+        U diff = unzigzag(U(res[i]) ^ sign);
         target[i] = unordered(ordered(predict(anchor[i], alpha, beta)) + diff);
     }
+}
+inline void mv_b_decode(BitReader& in, const U* anchor, U* target, size_t n, bool legacy = false) {
+    ResidualDecodeScratch scratch;
+    mv_b_decode_with_scratch(in, anchor, target, n, scratch, legacy);
 }
 }

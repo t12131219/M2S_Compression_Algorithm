@@ -1504,3 +1504,126 @@ def test_single_ffi_empty_shapes(shape):
     assert decoded.shape == shape
     assert decoded.dtype == np.float64
 
+
+def test_phase1_mv_a_b_and_elf_avx2_edge_cases():
+    import ctypes
+
+    # 1. Negative slope with anchor==0, intercept==0 -> must decode +0.0 (not -0.0) for et==0 and et>0,
+    #    including under FE_DOWNWARD rounding mode.
+    for scale in (1.0, 100.0):
+        anchor = np.array([0.0, 1.0, -2.0, 3.0, 0.0, 5.0, -1.0, 0.0, 4.0], dtype=np.float64) / scale
+        target = -2.0 * anchor  # target[0] is -0.0 in float; force exact +0.0 at anchor==0
+        target[anchor == 0.0] = 0.0
+        payload = encode_mv_a(anchor, target)
+        _equal(target, decode_mv_a(anchor, payload))
+        # Also test with explicit -0.0 patch at index 4
+        patched = target.copy()
+        patched[4] = -0.0
+        _equal(patched, decode_mv_a(anchor, encode_mv_a(anchor, patched)))
+
+    # Directed rounding (FE_DOWNWARD) check on all-zero MV-A column (fast-path + tail) and explicit -0.0 patch
+    libm = ctypes.CDLL("libm.so.6")
+    libm.fegetround.restype = ctypes.c_int
+    libm.fesetround.argtypes = [ctypes.c_int]
+    libm.fesetround.restype = ctypes.c_int
+    FE_DOWNWARD = 0x400
+    saved_round = libm.fegetround()
+    zero_anchor = np.zeros(9, dtype=np.float64)
+    zero_target = np.zeros(9, dtype=np.float64)
+    zero_payload = encode_mv_a(zero_anchor, zero_target)
+    neg_zero_target = zero_target.copy()
+    neg_zero_target[4] = -0.0
+    neg_zero_payload = encode_mv_a(zero_anchor, neg_zero_target)
+    try:
+        assert libm.fesetround(FE_DOWNWARD) == 0
+        _equal(zero_target, decode_mv_a(zero_anchor, zero_payload))
+        _equal(neg_zero_target, decode_mv_a(zero_anchor, neg_zero_payload))
+    finally:
+        libm.fesetround(saved_round)
+
+    # 2. Path A large-product (> 2^53) slow path, large-residual (> 2^50) slow path,
+    #    patched DBL_MAX anchor (no Inf-Inf FE_INVALID), and NaN/-0.0 anchor fallback.
+    rng = np.random.default_rng(77)
+    # |x| up to ~2^44, slope=3 -> p=12288 -> |p|*|x| ~ 2^57 >> 2^53 (forces __int128_t slow path)
+    huge_anchor = (rng.integers(-1 << 43, 1 << 43, size=37, dtype=np.int64)).astype(np.float64)
+    huge_target = huge_anchor * 3.0 - 7.0
+    _equal(huge_target, decode_mv_a(huge_anchor, encode_mv_a(huge_anchor, huge_target)))
+    # Residuals exceeding 2^50 (forces scalar slow path via residuals_fit_50bit == false)
+    wide_res_anchor = np.arange(1, 38, dtype=np.float64)
+    wide_res_target = wide_res_anchor * 2.0 + np.where(np.arange(37) % 2 == 0, float(1 << 51), float(-(1 << 51)))
+    _equal(wide_res_target, decode_mv_a(wide_res_anchor, encode_mv_a(wide_res_anchor, wide_res_target)))
+    # Patched DBL_MAX anchor with nonzero decimal scale (must not raise FE_INVALID or corrupt patch)
+    dblmax_anchor = np.arange(17, dtype=np.float64) / 100.0
+    dblmax_target = dblmax_anchor * 2.0 + 0.5
+    dblmax_anchor[3] = np.finfo(np.float64).max
+    dblmax_target[3] = 42.25
+    _equal(dblmax_target, decode_mv_a(dblmax_anchor, encode_mv_a(dblmax_anchor, dblmax_target)))
+    nan_anchor = np.arange(37, dtype=np.float64) / 10.0
+    nan_anchor[5] = np.nan
+    nan_anchor[11] = -0.0
+    nan_target = nan_anchor * 2.0 + 1.5
+    nan_target[5] = 99.25
+    nan_target[11] = -3.75
+    _equal(nan_target, decode_mv_a(nan_anchor, encode_mv_a(nan_anchor, nan_target)))
+
+    # 3. Path B AVX2 vector & tail across special IEEE-754 words + FMA-sensitive contraction case
+    for n in (1, 3, 4, 7, 15, 17, 129):
+        a = rng.normal(size=n)
+        t = a * -1.7320508 + 0.123456789 + rng.normal(scale=1e-4, size=n)
+        k = min(n, len(SPECIAL_WORDS))
+        a[:k].view(np.uint64)[:] = SPECIAL_WORDS[:k]
+        t[-k:].view(np.uint64)[:] = SPECIAL_WORDS[:k]
+        _equal(t, decode_mv_b(a, encode_mv_b(a, t)))
+    # Contraction-sensitive values: (1 + 2^-27) * (1 - 2^-27) + (-1) differs under FMA vs separate mul+add
+    fma_a = np.full(13, 1.0 - 2.0 ** -27, dtype=np.float64)
+    fma_a[0] = 0.0
+    fma_t = (1.0 + 2.0 ** -27) * fma_a - 1.0
+    _equal(fma_t, decode_mv_b(fma_a, encode_mv_b(fma_a, fma_t)))
+
+    # 4. Elf FastMsbReader & decimal_position across exact powers of 10 and boundaries
+    elf = get_codec("elf")
+    powers = np.array([10.0 ** e for e in range(-22, 23)] + [-10.0 ** e for e in range(-12, 13)], dtype=np.float64)
+    mixed = np.concatenate([
+        powers,
+        powers * (1.0 - 1e-15),
+        powers * (1.0 + 1e-15),
+        SPECIAL_WORDS.view(np.float64),
+        rng.normal(size=257),
+    ])
+    for n in (1, 2, 7, 63, len(mixed)):
+        sub = mixed[:n]
+        _equal(sub, elf.decode(elf.encode(sub), n))
+
+    # 5. AVX2 unshuffle8 across odd and block-boundary lengths
+    for codec_name in ("shuffle_zstd", "delta_shuffle_zstd"):
+        codec = get_codec(codec_name)
+        for n in (1, 7, 15, 16, 17, 31, 32, 33, 257):
+            sub = mixed[:n]
+            _equal(sub, codec.decode(codec.encode(sub), n))
+
+    # 6. Multi-child star anchor caching + QueryWorkspace reuse_anchors=True/False with topology & stats assertions
+    rows = 1152
+    root_int = rng.integers(-500000, 500000, size=rows)
+    cols = [root_int / 100.0] + [(root_int * (k + 1) + rng.integers(-2, 3, size=rows)) / 100.0 for k in range(15)]
+    mat = np.column_stack(cols)
+    enc = M2SCompressor(chunk_size=512)
+    stream_bytes = enc.encode(mat)
+    assert enc.stats["codec_selection_counts"]["mv_a"] >= 40
+    _equal(mat, M2SCompressor().decode(stream_bytes))
+    qs = NativeQueryStream(stream_bytes)
+    parents0 = qs.chunk_info(0, parents=True)[2]
+    assert np.count_nonzero(parents0 >= 0) >= 12
+    query_cols = [1, 3, 5, 7, 9, 11, 13, 15]
+    scanned_reuse, stats_reuse = qs.scan_cols(query_cols, reuse_anchors=True)
+    scanned_noreuse, stats_noreuse = qs.scan_cols(query_cols, reuse_anchors=False)
+    _equal(mat[:, query_cols].T, scanned_reuse)
+    _equal(mat[:, query_cols].T, scanned_noreuse)
+    assert stats_reuse.cols_decoded < stats_noreuse.cols_decoded
+    sum_cols = [2, 4, 6, 8, 10]
+    expected_sum, _ = NativeRawColumns(mat, chunk_size=512).sum_cols(sum_cols)
+    sum_reuse, sum_stats_reuse = qs.sum_cols(sum_cols, reuse_anchors=True)
+    sum_noreuse, sum_stats_noreuse = qs.sum_cols(sum_cols, reuse_anchors=False)
+    np.testing.assert_array_equal(sum_reuse, expected_sum)
+    np.testing.assert_array_equal(sum_noreuse, expected_sum)
+    assert sum_stats_reuse.cols_decoded < sum_stats_noreuse.cols_decoded
+

@@ -2,10 +2,65 @@
 #include "bit_stream.hpp"
 #include <array>
 #include <dlfcn.h>
+#include <immintrin.h>
 
 namespace m2s {
 constexpr size_t residual_block = 128;
 constexpr U residual_sign = U(1) << 63;
+
+inline void unshuffle8(const uint8_t* src, U* dst, size_t n) {
+    auto* raw = reinterpret_cast<uint8_t*>(dst);
+    const uint8_t* p0 = src;
+    const uint8_t* p1 = src + n;
+    const uint8_t* p2 = src + 2 * n;
+    const uint8_t* p3 = src + 3 * n;
+    const uint8_t* p4 = src + 4 * n;
+    const uint8_t* p5 = src + 5 * n;
+    const uint8_t* p6 = src + 6 * n;
+    const uint8_t* p7 = src + 7 * n;
+    size_t i = 0;
+    for (; i + 16 <= n; i += 16) {
+        __m128i b0 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p0 + i));
+        __m128i b1 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p1 + i));
+        __m128i b2 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p2 + i));
+        __m128i b3 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p3 + i));
+        __m128i b4 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p4 + i));
+        __m128i b5 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p5 + i));
+        __m128i b6 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p6 + i));
+        __m128i b7 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p7 + i));
+
+        __m128i w01_lo = _mm_unpacklo_epi8(b0, b1), w01_hi = _mm_unpackhi_epi8(b0, b1);
+        __m128i w23_lo = _mm_unpacklo_epi8(b2, b3), w23_hi = _mm_unpackhi_epi8(b2, b3);
+        __m128i w45_lo = _mm_unpacklo_epi8(b4, b5), w45_hi = _mm_unpackhi_epi8(b4, b5);
+        __m128i w67_lo = _mm_unpacklo_epi8(b6, b7), w67_hi = _mm_unpackhi_epi8(b6, b7);
+
+        __m128i d03_0 = _mm_unpacklo_epi16(w01_lo, w23_lo), d03_1 = _mm_unpackhi_epi16(w01_lo, w23_lo);
+        __m128i d03_2 = _mm_unpacklo_epi16(w01_hi, w23_hi), d03_3 = _mm_unpackhi_epi16(w01_hi, w23_hi);
+        __m128i d47_0 = _mm_unpacklo_epi16(w45_lo, w67_lo), d47_1 = _mm_unpackhi_epi16(w45_lo, w67_lo);
+        __m128i d47_2 = _mm_unpacklo_epi16(w45_hi, w67_hi), d47_3 = _mm_unpackhi_epi16(w45_hi, w67_hi);
+
+        uint8_t* out = raw + i * 8;
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(out + 0),   _mm_unpacklo_epi32(d03_0, d47_0));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(out + 16),  _mm_unpackhi_epi32(d03_0, d47_0));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(out + 32),  _mm_unpacklo_epi32(d03_1, d47_1));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(out + 48),  _mm_unpackhi_epi32(d03_1, d47_1));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(out + 64),  _mm_unpacklo_epi32(d03_2, d47_2));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(out + 80),  _mm_unpackhi_epi32(d03_2, d47_2));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(out + 96),  _mm_unpacklo_epi32(d03_3, d47_3));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(out + 112), _mm_unpackhi_epi32(d03_3, d47_3));
+    }
+    for (; i < n; ++i) {
+        dst[i] = U(p0[i]) | (U(p1[i]) << 8) | (U(p2[i]) << 16) | (U(p3[i]) << 24) |
+                 (U(p4[i]) << 32) | (U(p5[i]) << 40) | (U(p6[i]) << 48) | (U(p7[i]) << 56);
+    }
+}
+
+struct ResidualDecodeScratch {
+    std::vector<I> residuals;
+    std::vector<Patch> patches;
+    std::vector<uint8_t> shuffled;
+    std::vector<uint8_t> root_scratch;
+};
 
 struct ResidualBounds {
     I low = std::numeric_limits<I>::max(), high = std::numeric_limits<I>::min();
@@ -165,11 +220,15 @@ inline void pack_residuals(BitWriter& out, const std::vector<I>& residuals, bool
     }
 }
 
-inline std::vector<I> unpack_residuals(BitReader& in, size_t n, bool modular) {
+inline void unpack_residuals_into(BitReader& in, size_t n, bool modular, ResidualDecodeScratch& scratch) {
     unsigned mode = in.get(8);
     require(mode <= (modular ? 4 : 3));
-    if (mode == 0) return unpack_for(in, n);
-    std::vector<I> result(n);
+    if (mode == 0) {
+        unpack_for_into(in, n, scratch.residuals);
+        return;
+    }
+    scratch.residuals.resize(n);
+    I* dest = scratch.residuals.data();
     if (mode >= 3) {
         const auto& api = residual_zstd();
         require(bool(api));
@@ -177,38 +236,88 @@ inline std::vector<I> unpack_residuals(BitReader& in, size_t n, bool modular) {
         require(lanes == 1 || lanes == 2 || lanes == 4 || lanes == 8);
         size_t size = in.get(64);
         require(size && size <= in.remaining_bytes() && n <= SIZE_MAX / lanes);
-        std::vector<uint8_t> compressed(size), shuffled(n * lanes);
-        in.get_bytes(compressed.data(), size);
+        const uint8_t* compressed = in.consume_bytes(size);
+        scratch.shuffled.resize(n * lanes);
+        uint8_t* shuf = scratch.shuffled.data();
         auto& ctx = residual_zstd_contexts().decoder;
         if (!ctx) ctx = api.create_d();
-        require(ctx && api.decompress(ctx, shuffled.data(), shuffled.size(), compressed.data(), size) == shuffled.size());
-        U previous = 0;
-        for (size_t i = 0; i < n; ++i) {
-            U word = 0;
-            for (unsigned lane = 0; lane < lanes; ++lane)
-                word |= U(shuffled[lane * n + i]) << (8 * lane);
+        require(ctx && api.decompress(ctx, shuf, scratch.shuffled.size(), compressed, size) == scratch.shuffled.size());
+        auto decode_lane = [&](auto read_word) {
             if (mode == 4) {
-                previous += unzigzag(word);
-                word = zigzag(previous);
+                U previous = 0;
+                for (size_t i = 0; i < n; ++i) {
+                    previous += unzigzag(read_word(i));
+                    U word = zigzag(previous);
+                    dest[i] = signed_word(modular ? word ^ residual_sign : unzigzag(word));
+                }
+            } else if (modular) {
+                for (size_t i = 0; i < n; ++i) dest[i] = signed_word(read_word(i) ^ residual_sign);
+            } else {
+                for (size_t i = 0; i < n; ++i) dest[i] = signed_word(unzigzag(read_word(i)));
             }
-            result[i] = signed_word(modular ? word ^ residual_sign : unzigzag(word));
+        };
+        if (lanes == 1) {
+            decode_lane([&](size_t i) { return U(shuf[i]); });
+        } else if (lanes == 2) {
+            const uint8_t *p0 = shuf, *p1 = shuf + n;
+            decode_lane([&](size_t i) { return U(p0[i]) | (U(p1[i]) << 8); });
+        } else if (lanes == 4) {
+            const uint8_t *p0 = shuf, *p1 = shuf + n, *p2 = shuf + 2 * n, *p3 = shuf + 3 * n;
+            decode_lane([&](size_t i) {
+                return U(p0[i]) | (U(p1[i]) << 8) | (U(p2[i]) << 16) | (U(p3[i]) << 24);
+            });
+        } else {
+            unshuffle8(shuf, reinterpret_cast<U*>(dest), n);
+            if (mode == 4) {
+                U previous = 0;
+                for (size_t i = 0; i < n; ++i) {
+                    previous += unzigzag(U(dest[i]));
+                    U word = zigzag(previous);
+                    dest[i] = signed_word(modular ? word ^ residual_sign : unzigzag(word));
+                }
+            } else if (modular) {
+                for (size_t i = 0; i < n; ++i) dest[i] = signed_word(U(dest[i]) ^ residual_sign);
+            } else {
+                for (size_t i = 0; i < n; ++i) dest[i] = signed_word(unzigzag(U(dest[i])));
+            }
         }
-        return result;
+        return;
+    }
+    if (mode == 1) {
+        for (size_t offset = 0; offset < n; offset += residual_block) {
+            U base = in.get(64);
+            unsigned w = in.get(7);
+            require(w <= 64);
+            I* out = dest + offset;
+            in.get_words(std::min(n - offset, residual_block), w, [&](size_t i, U packed) {
+                out[i] = signed_word(base + packed);
+            });
+        }
+        return;
     }
     U previous = 0;
     for (size_t offset = 0; offset < n; offset += residual_block) {
         U base = in.get(64);
         unsigned w = in.get(7);
         require(w <= 64);
-        in.get_words(std::min(n - offset, residual_block), w, [&](size_t i, U packed) {
-            U word = base + packed;
-            if (mode == 2) {
-                previous += unzigzag(word ^ residual_sign);
-                word = modular ? zigzag(previous) ^ residual_sign : previous;
-            }
-            result[offset + i] = signed_word(word);
-        });
+        I* out = dest + offset;
+        if (modular) {
+            in.get_words(std::min(n - offset, residual_block), w, [&](size_t i, U packed) {
+                previous += unzigzag((base + packed) ^ residual_sign);
+                out[i] = signed_word(zigzag(previous) ^ residual_sign);
+            });
+        } else {
+            in.get_words(std::min(n - offset, residual_block), w, [&](size_t i, U packed) {
+                previous += unzigzag((base + packed) ^ residual_sign);
+                out[i] = signed_word(previous);
+            });
+        }
     }
-    return result;
+}
+
+inline std::vector<I> unpack_residuals(BitReader& in, size_t n, bool modular) {
+    ResidualDecodeScratch scratch;
+    unpack_residuals_into(in, n, modular, scratch);
+    return std::move(scratch.residuals);
 }
 }

@@ -139,10 +139,7 @@ inline void decode_root(unsigned tag, unsigned flags, const uint8_t* input, size
         require(context && api.decompress(context, dest, bytes, input, size) == bytes);
     }
     if (is_shuffled(tag)) {
-        auto* raw = reinterpret_cast<uint8_t*>(words);
-        for (unsigned lane = 0; lane < 8; ++lane)
-            for (size_t i = 0; i < n; ++i)
-                raw[i * 8 + lane] = scratch[lane * n + i];
+        unshuffle8(scratch.data(), words, n);
         if (tag == 11) {
             U previous = 0;
             for (size_t i = 0; i < n; ++i) {
@@ -204,11 +201,22 @@ inline DirectoryEntry validate_entry(DirectoryEntry entry, size_t cols, size_t p
 }
 
 inline void decode_entry(DirectoryEntry entry, const uint8_t* input, const U* anchor,
+                         U* out, size_t rows, ResidualDecodeScratch& scratch,
+                         AnchorDecodeEntry* anchor_cache = nullptr, uint32_t anchor_epoch = 1) {
+    if (entry.parent == -1) return decode_root(entry.tag, entry.flags, input, entry.length, out, rows, scratch.root_scratch);
+    BitReader in(input, entry.length);
+    if (entry.tag == 1) mv_a_decode_with_scratch(in, anchor, out, rows, scratch, anchor_cache, anchor_epoch);
+    else mv_b_decode_with_scratch(in, anchor, out, rows, scratch);
+    in.finish();
+}
+
+inline void decode_entry(DirectoryEntry entry, const uint8_t* input, const U* anchor,
                          U* out, size_t rows, std::vector<uint8_t>& scratch) {
     if (entry.parent == -1) return decode_root(entry.tag, entry.flags, input, entry.length, out, rows, scratch);
+    ResidualDecodeScratch local;
     BitReader in(input, entry.length);
-    if (entry.tag == 1) mv_a_decode(in, anchor, out, rows);
-    else mv_b_decode(in, anchor, out, rows);
+    if (entry.tag == 1) mv_a_decode_with_scratch(in, anchor, out, rows, local);
+    else mv_b_decode_with_scratch(in, anchor, out, rows, local);
     in.finish();
 }
 
@@ -231,6 +239,11 @@ struct ChunkFrame {
         DirectoryEntry entry;
         std::memcpy(&entry, data + 8 + j * sizeof(entry), sizeof(entry));
         return validate_entry(entry, cols, payload_bytes);
+    }
+    void decode(DirectoryEntry entry, const U* anchor, U* out, ResidualDecodeScratch& scratch,
+                AnchorDecodeEntry* anchor_cache = nullptr, uint32_t anchor_epoch = 1) const {
+        decode_entry(entry, data + payload_start + entry.offset, anchor, out, rows,
+                     scratch, anchor_cache, anchor_epoch);
     }
     void decode(DirectoryEntry entry, const U* anchor, U* out, std::vector<uint8_t>& scratch) const {
         decode_entry(entry, data + payload_start + entry.offset, anchor, out, rows, scratch);

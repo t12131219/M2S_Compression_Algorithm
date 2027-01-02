@@ -107,80 +107,133 @@ struct Index {
     }
 };
 
+struct QueryWorkspace {
+    std::vector<uint32_t> col_epoch;
+    std::vector<uint32_t> col_slot;
+    std::vector<uint8_t> col_state;
+    std::vector<std::vector<U>> slot_bufs;
+    std::vector<AnchorDecodeEntry> anchor_slots;
+    std::vector<std::pair<size_t, DirectoryEntry>> chain;
+    std::vector<DirectoryEntry> sparse_tail;
+    std::vector<U> sparse_buf[2];
+    ResidualDecodeScratch scratch;
+    uint32_t epoch = 0;
+    uint32_t used_slots = 0;
+
+    void reset(size_t cols, bool sparse) {
+        used_slots = 0;
+        if (sparse) return;
+        if (col_epoch.size() < cols) {
+            col_epoch.assign(cols, 0);
+            col_slot.resize(cols);
+            col_state.resize(cols);
+            epoch = 1;
+            for (auto& a : anchor_slots) a.epoch = 0;
+            return;
+        }
+        if (++epoch == 0) {
+            std::fill(col_epoch.begin(), col_epoch.end(), 0);
+            for (auto& a : anchor_slots) a.epoch = 0;
+            epoch = 1;
+        }
+    }
+
+    uint32_t alloc_slot(size_t rows) {
+        const uint32_t slot = used_slots++;
+        if (slot >= slot_bufs.size()) {
+            slot_bufs.resize(slot + 1);
+            anchor_slots.resize(slot + 1);
+        }
+        slot_bufs[slot].resize(rows);
+        return slot;
+    }
+};
+
 template<class Frame>
 class ColumnDecoder {
     const Frame frame;
-    std::vector<std::vector<U>> values;
-    std::vector<uint8_t> state, scratch;
-    std::vector<std::pair<size_t, DirectoryEntry>> chain;
+    QueryWorkspace& ws;
     Stats& stats;
     bool reuse, sparse;
-    std::vector<U> buffers[2];
 
     const double* get_sparse(size_t col) {
         std::array<DirectoryEntry, 2> short_chain;
-        std::vector<DirectoryEntry> tail;
+        ws.sparse_tail.clear();
         size_t length = 0;
         for (int32_t j = int32_t(col); j >= 0;) {
             require(length < frame.cols);
             auto entry = frame.entry(j);
             if (length < short_chain.size()) short_chain[length] = entry;
-            else tail.push_back(entry);
+            else ws.sparse_tail.push_back(entry);
             ++length;
             j = entry.parent;
         }
-        buffers[0].resize(frame.rows);
-        if (length > 1) buffers[1].resize(frame.rows);
+        ws.sparse_buf[0].resize(frame.rows);
+        if (length > 1) ws.sparse_buf[1].resize(frame.rows);
         const U* anchor = nullptr;
         while (length) {
             --length;
             const auto entry = length < short_chain.size()
-                ? short_chain[length] : tail[length - short_chain.size()];
-            auto& out = buffers[length % 2];
-            frame.decode(entry, anchor, out.data(), scratch);
+                ? short_chain[length] : ws.sparse_tail[length - short_chain.size()];
+            auto& out = ws.sparse_buf[length % 2];
+            frame.decode(entry, anchor, out.data(), ws.scratch);
             anchor = out.data();
             stats.bytes_read += sizeof(entry) + entry.length;
             ++stats.cols_decoded;
         }
-        return reinterpret_cast<const double*>(buffers[0].data());
+        return reinterpret_cast<const double*>(ws.sparse_buf[0].data());
     }
 
 public:
-    ColumnDecoder(Frame source, Stats& counters, bool share, bool single)
-        : frame(source), values(single ? 0 : frame.cols), state(values.size()),
-          stats(counters), reuse(share), sparse(single) {}
+    ColumnDecoder(Frame source, QueryWorkspace& workspace, Stats& counters, bool share, bool single)
+        : frame(source), ws(workspace), stats(counters), reuse(share), sparse(single || !share) {
+        ws.reset(frame.cols, sparse);
+    }
 
-    bool decoded(size_t col) const { return !sparse && state[col] == 2; }
+    bool decoded(size_t col) const {
+        return !sparse && ws.col_epoch[col] == ws.epoch && ws.col_state[col] == 2;
+    }
 
     const double* get(size_t col) {
         require(col < frame.cols);
         if (sparse) return get_sparse(col);
-        for (int32_t j = int32_t(col); j >= 0 && state[j] != 2;) {
-            require(state[j] == 0);
-            state[j] = 1;
+        const uint32_t ep = ws.epoch;
+        ws.chain.clear();
+        for (int32_t j = int32_t(col); j >= 0 && !(ws.col_epoch[j] == ep && ws.col_state[j] == 2);) {
+            require(ws.col_epoch[j] != ep);
+            ws.col_epoch[j] = ep;
+            ws.col_state[j] = 1;
             auto entry = frame.entry(j);
-            chain.emplace_back(j, entry);
+            ws.chain.emplace_back(size_t(j), entry);
             j = entry.parent;
         }
-        for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+        for (auto it = ws.chain.rbegin(); it != ws.chain.rend(); ++it) {
             const auto& [j, entry] = *it;
-            auto& out = values[j];
-            out.resize(frame.rows);
-            const U* anchor = entry.parent < 0 ? nullptr : values[entry.parent].data();
-            frame.decode(entry, anchor, out.data(), scratch);
-            state[j] = reuse ? 2 : 0;
+            const uint32_t slot = ws.alloc_slot(frame.rows);
+            ws.col_slot[j] = slot;
+            U* out = ws.slot_bufs[slot].data();
+            const U* anchor = nullptr;
+            AnchorDecodeEntry* anchor_cache = nullptr;
+            if (entry.parent >= 0) {
+                const uint32_t parent_slot = ws.col_slot[entry.parent];
+                anchor = ws.slot_bufs[parent_slot].data();
+                if (reuse) anchor_cache = &ws.anchor_slots[parent_slot];
+            }
+            frame.decode(entry, anchor, out, ws.scratch, anchor_cache, ep);
+            if (reuse) ws.col_state[j] = 2;
+            else ws.col_epoch[j] = 0;
             stats.bytes_read += sizeof(entry) + entry.length;
             ++stats.cols_decoded;
         }
-        chain.clear();
-        return reinterpret_cast<const double*>(values[col].data());
+        ws.chain.clear();
+        return reinterpret_cast<const double*>(ws.slot_bufs[ws.col_slot[col]].data());
     }
 };
 
 class CompressedColumns : public ColumnDecoder<ChunkFrame> {
 public:
-    CompressedColumns(const Slice& slice, size_t cols, Stats& counters, bool share, bool single = false)
-        : ColumnDecoder(ChunkFrame(slice.data, slice.size, cols, slice.zone_map), counters, share, single) {
+    CompressedColumns(const Slice& slice, size_t cols, QueryWorkspace& ws, Stats& counters, bool share, bool single = false)
+        : ColumnDecoder(ChunkFrame(slice.data, slice.size, cols, slice.zone_map), ws, counters, share, single) {
         counters.bytes_read += 8;
     }
 };
@@ -188,7 +241,8 @@ public:
 struct RawColumns {
     const Slice& slice;
     Stats& stats;
-    RawColumns(const Slice& slice, size_t, Stats& stats, bool, bool = false) : slice(slice), stats(stats) {}
+    RawColumns(const Slice& slice, size_t, QueryWorkspace&, Stats& stats, bool, bool = false)
+        : slice(slice), stats(stats) {}
     bool decoded(size_t) const { return false; }
     const double* data(size_t col) const {
         return reinterpret_cast<const double*>(slice.data) + col * slice.rows;
@@ -206,9 +260,10 @@ inline void check_columns(const Index& index, const size_t* cols, size_t k) {
 template<class Columns>
 void scan(const Index& index, const size_t* cols, size_t k, size_t first, size_t end,
           bool reuse, double* output, Stats& stats, size_t start_row, size_t stride) {
+    QueryWorkspace ws;
     for (size_t i = first; i < end; ++i) {
         const auto& chunk = index.chunks[i];
-        Columns cache(chunk, index.cols, stats, reuse, k == 1);
+        Columns cache(chunk, index.cols, ws, stats, reuse, k == 1);
         for (size_t j = 0; j < k; ++j)
             std::memcpy(output + j * stride + (chunk.start_row - start_row), cache.get(cols[j]), chunk.rows * 8);
     }
@@ -217,9 +272,10 @@ void scan(const Index& index, const size_t* cols, size_t k, size_t first, size_t
 template<class Columns>
 void sum_chunks(const Index& index, const size_t* cols, size_t k, size_t first, size_t end,
                 bool reuse, double* partials, Stats& stats) {
+    QueryWorkspace ws;
     for (size_t i = first; i < end; ++i) {
         const auto& chunk = index.chunks[i];
-        Columns cache(chunk, index.cols, stats, reuse, k == 1);
+        Columns cache(chunk, index.cols, ws, stats, reuse, k == 1);
         for (size_t j = 0; j < k; ++j) {
             const auto* values = cache.get(cols[j]);
             double sum = 0;
@@ -277,6 +333,7 @@ void filter(const Index& index, size_t predicate, size_t target, double threshol
             int op, double* output, Stats& stats) {
     require(predicate < index.cols && target < index.cols && op >= 0 && op <= 3);
     std::vector<size_t> matches;
+    QueryWorkspace ws;
     double sum = 0;
     for (const auto& chunk : index.chunks) {
         if (chunk.zone_map) {
@@ -289,7 +346,7 @@ void filter(const Index& index, size_t predicate, size_t target, double threshol
                 continue;
             }
         }
-        Columns cache(chunk, index.cols, stats, true, predicate == target);
+        Columns cache(chunk, index.cols, ws, stats, true, predicate == target);
         filter_chunk(cache, chunk.rows, predicate, target, threshold, op, matches, sum, stats, [&] {
             if constexpr (std::is_same_v<Columns, RawColumns>) {
                 stats.bytes_read += matches.size() * sizeof(double);
@@ -306,13 +363,14 @@ template<class Columns>
 void point(const Index& index, const size_t* rows, const size_t* cols, size_t k,
            double* output, Stats& stats) {
     check_columns(index, cols, k);
+    QueryWorkspace ws;
     for (size_t j = 0; j < k; ++j) {
         const auto& chunk = index.chunks[index.locate(rows[j])];
         if constexpr (std::is_same_v<Columns, RawColumns>) {
             std::memcpy(output + j, chunk.data + (cols[j] * chunk.rows + rows[j] - chunk.start_row) * 8, 8);
             stats.bytes_read += 8;
         } else {
-            Columns cache(chunk, index.cols, stats, true, true);
+            Columns cache(chunk, index.cols, ws, stats, true, true);
             std::memcpy(output + j, cache.get(cols[j]) + (rows[j] - chunk.start_row), 8);
         }
     }
@@ -322,6 +380,7 @@ template<class Columns>
 void slice(const Index& index, size_t first, size_t end, size_t col, double* output, Stats& stats) {
     require(first <= end && end <= index.rows && col < index.cols);
     if (first == end) return;
+    QueryWorkspace ws;
     const auto last_chunk = index.locate(end - 1);
     for (size_t i = index.locate(first); i <= last_chunk; ++i) {
         const auto& chunk = index.chunks[i];
@@ -331,7 +390,7 @@ void slice(const Index& index, size_t first, size_t end, size_t col, double* out
                         (hi - lo) * 8);
             stats.bytes_read += (hi - lo) * 8;
         } else {
-            Columns cache(chunk, index.cols, stats, true, true);
+            Columns cache(chunk, index.cols, ws, stats, true, true);
             std::memcpy(output + (lo - first), cache.get(col) + (lo - chunk.start_row), (hi - lo) * 8);
         }
     }

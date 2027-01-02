@@ -76,10 +76,11 @@ struct FileFrame {
         return zone;
     }
 
-    void decode(DirectoryEntry entry, const U* anchor, U* out, std::vector<uint8_t>& scratch) const {
+    void decode(DirectoryEntry entry, const U* anchor, U* out, ResidualDecodeScratch& scratch,
+                AnchorDecodeEntry* anchor_cache = nullptr, uint32_t anchor_epoch = 1) const {
         payload.resize(entry.length);
         file.read(payload.data(), entry.length, payload_start + entry.offset, stats);
-        decode_entry(entry, payload.data(), anchor, out, rows, scratch);
+        decode_entry(entry, payload.data(), anchor, out, rows, scratch, anchor_cache, anchor_epoch);
     }
 };
 
@@ -135,9 +136,10 @@ void file_scan(const QueryFile& file, size_t size, size_t rows, size_t cols, siz
                 file.read(out + j * rows + first, count * 8, (first * cols + columns[j] * count) * 8, stats);
         });
     } else {
+        QueryWorkspace ws;
         file_frames(file, size, rows, cols, stats, [&](FileFrame frame, size_t first, bool) {
             if (!k) return;
-            ColumnDecoder<FileFrame> cache(frame, stats, true, k == 1);
+            ColumnDecoder<FileFrame> cache(frame, ws, stats, true, k == 1);
             for (size_t j = 0; j < k; ++j)
                 std::memcpy(out + j * rows + first, cache.get(columns[j]), frame.rows * 8);
         });
@@ -173,12 +175,13 @@ void file_filter(const QueryFile& file, size_t size, size_t rows, size_t cols, s
             });
         });
     } else {
+        QueryWorkspace ws;
         file_frames(file, size, rows, cols, stats, [&](FileFrame frame, size_t, bool zone_map) {
             if (zone_map && prune_zone(frame.zone(predicate), threshold, op)) {
                 record_prune(stats);
                 return;
             }
-            ColumnDecoder<FileFrame> cache(frame, stats, true, predicate == target);
+            ColumnDecoder<FileFrame> cache(frame, ws, stats, true, predicate == target);
             filter_chunk(cache, frame.rows, predicate, target, threshold, op, matches, sum, stats, [&] {
                 return cache.get(target);
             });

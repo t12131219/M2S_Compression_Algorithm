@@ -123,10 +123,51 @@ public:
             for (size_t i = 0; i < n; ++i) emit(i, U(0));
             return;
         }
-        size_t bits = used + n * width;
-        size_t bytes = (bits + 7) / 8;
+        require(!n || width <= (SIZE_MAX - used) / n);
+        const size_t bits = used + n * width;
+        const size_t bytes = (bits + 7) / 8;
         require(bytes <= size - pos);
         const uint8_t* start = data + pos;
+        const U keep = mask(width);
+        size_t i = 0;
+        if (width <= 57 && bytes >= 8) {
+            const size_t safe_bit_limit = (bytes - 8) * 8;
+            size_t bit_pos = used;
+            for (; i < n && bit_pos <= safe_bit_limit; ++i, bit_pos += width) {
+                U word;
+                std::memcpy(&word, start + (bit_pos >> 3), 8);
+                emit(i, (word >> (bit_pos & 7)) & keep);
+            }
+            pos += bit_pos >> 3;
+            used = bit_pos & 7;
+            if (i == n) return;
+            const size_t rem_bits = used + (n - i) * width;
+            const size_t rem_bytes = (rem_bits + 7) / 8;
+            const uint8_t* tail_start = data + pos;
+            auto load_tail = [&](size_t offset) {
+                U word = 0;
+                if (offset < rem_bytes)
+                    std::memcpy(&word, tail_start + offset, std::min(size_t(8), rem_bytes - offset));
+                return word;
+            };
+            U current = load_tail(0);
+            size_t offset = 8;
+            unsigned shift = used;
+            for (; i < n; ++i) {
+                U word = current >> shift;
+                unsigned end = shift + width;
+                if (end >= 64) {
+                    current = load_tail(offset);
+                    offset += 8;
+                    if (end > 64) word |= current << (64 - shift);
+                }
+                emit(i, word & keep);
+                shift = end & 63;
+            }
+            pos += rem_bits / 8;
+            used = rem_bits & 7;
+            return;
+        }
         auto load = [&](size_t offset) {
             U word = 0;
             if (offset < bytes) std::memcpy(&word, start + offset, std::min(size_t(8), bytes - offset));
@@ -135,8 +176,7 @@ public:
         U current = load(0);
         size_t offset = 8;
         unsigned shift = used;
-        U keep = mask(width);
-        for (size_t i = 0; i < n; ++i) {
+        for (; i < n; ++i) {
             U word = current >> shift;
             unsigned end = shift + width;
             if (end >= 64) {
@@ -149,6 +189,21 @@ public:
         }
         pos += bits / 8;
         used = bits & 7;
+    }
+    const uint8_t* raw_data() const { return data; }
+    size_t raw_size() const { return size; }
+    size_t byte_pos() const { return pos; }
+    unsigned bit_used() const { return used; }
+    void seek(size_t new_pos, unsigned new_used) {
+        require(new_used < 8 && (new_pos < size || (new_pos == size && new_used == 0)));
+        pos = new_pos;
+        used = new_used;
+    }
+    const uint8_t* consume_bytes(size_t count) {
+        require(!used && count <= size - pos);
+        const uint8_t* ptr = data + pos;
+        pos += count;
+        return ptr;
     }
     size_t remaining_bytes() const { return size - pos; }
     void get_bytes(void* target, size_t count) {
@@ -174,13 +229,18 @@ inline void pack_for(BitWriter& out, const std::vector<I>& words) {
     out.put(w, 7);
     for (I word : words) out.put(U(word) - base, w);
 }
-inline std::vector<I> unpack_for(BitReader& in, size_t n) {
-    std::vector<I> result(n);
-    if (!n) return result;
+inline void unpack_for_into(BitReader& in, size_t n, std::vector<I>& result) {
+    result.resize(n);
+    if (!n) return;
     U base = in.get(64);
     unsigned w = in.get(7);
     require(w <= 64);
-    in.get_words(n, w, [&](size_t i, U word) { result[i] = signed_word(base + word); });
+    I* dest = result.data();
+    in.get_words(n, w, [&](size_t i, U word) { dest[i] = signed_word(base + word); });
+}
+inline std::vector<I> unpack_for(BitReader& in, size_t n) {
+    std::vector<I> result;
+    unpack_for_into(in, n, result);
     return result;
 }
 
@@ -212,17 +272,22 @@ inline void pack_patches(BitWriter& out, const std::vector<Patch>& patches,
         out.put(patch.raw, 64);
     }
 }
-inline std::vector<Patch> read_patches(BitReader& in, size_t n,
-                                      unsigned index_width = 16) {
+inline void read_patches_into(BitReader& in, size_t n, std::vector<Patch>& patches,
+                              unsigned index_width = 16) {
     size_t count = in.get(index_width + 1);
     require(count <= n);
-    std::vector<Patch> patches;
-    patches.reserve(count);
+    patches.clear();
+    if (patches.capacity() < count) patches.reserve(count);
     for (size_t i = 0; i < count; ++i) {
         size_t index = in.get(index_width);
         require(index < n && (patches.empty() || index > patches.back().index));
         patches.push_back({index, in.get(64)});
     }
+}
+inline std::vector<Patch> read_patches(BitReader& in, size_t n,
+                                      unsigned index_width = 16) {
+    std::vector<Patch> patches;
+    read_patches_into(in, n, patches, index_width);
     return patches;
 }
 inline unsigned decimal_scale(const U* data, size_t n) {

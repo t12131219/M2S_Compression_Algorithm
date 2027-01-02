@@ -48,7 +48,23 @@ struct DecimalPosition {
 };
 
 inline DecimalPosition decimal_position(double v) {
-    if (v >= 1.) {
+    const int e2 = int((bits(v) >> 52) & 0x7ff) - 1023;
+    if (e2 >= -33 && e2 <= 30) {
+        int sp = (e2 * 78913) >> 18;
+        if (v >= 1.) {
+            if (sp < 0) sp = 0;
+            while (sp < 9 && v >= positive_powers[sp + 1]) ++sp;
+            while (sp > 0 && v < positive_powers[sp]) --sp;
+            if (sp <= 8) return {sp, false};
+        } else {
+            int k = -sp;
+            if (k < 1) k = 1;
+            if (k > 10) k = 10;
+            while (k > 1 && v >= negative_powers[k - 1]) --k;
+            while (k <= 10 && v < negative_powers[k]) ++k;
+            if (k <= 10) return {-k, v == negative_powers[k]};
+        }
+    } else if (v >= 1.) {
         for (int i = 1; i <= 9; ++i) {
             if (v < positive_powers[i]) return {i - 1, false};
         }
@@ -126,6 +142,50 @@ inline U erase(U raw, int previous_beta, int& beta_star) {
     return candidate;
 }
 
+struct FastMsbReader {
+    const uint8_t* data;
+    size_t size;
+    uint64_t bit_pos;
+    uint64_t total_bits;
+
+    explicit FastMsbReader(const BitReader& in)
+        : data(in.raw_data()), size(in.raw_size()),
+          bit_pos(uint64_t(in.byte_pos()) * 8 + in.bit_used()),
+          total_bits(uint64_t(in.raw_size()) * 8) {}
+
+    U get(unsigned count) {
+        require(count <= 64);
+        if (!count) return 0;
+        require(count <= total_bits - bit_pos);
+        const size_t byte_off = size_t(bit_pos >> 3);
+        const unsigned shift = unsigned(bit_pos & 7);
+        if (count <= 57 && byte_off + 8 <= size) {
+            U word;
+            std::memcpy(&word, data + byte_off, 8);
+            word = __builtin_bswap64(word) << shift;
+            bit_pos += count;
+            return word >> (64 - count);
+        }
+        U word = 0;
+        unsigned rem = count;
+        size_t pos = byte_off;
+        unsigned used = shift;
+        while (rem) {
+            unsigned take = std::min(rem, 8 - used);
+            word = (word << take) | ((data[pos] >> (8 - used - take)) & mask(take));
+            used += take;
+            if (used == 8) { ++pos; used = 0; }
+            rem -= take;
+        }
+        bit_pos += count;
+        return word;
+    }
+
+    void sync(BitReader& in) const {
+        in.seek(size_t(bit_pos >> 3), unsigned(bit_pos & 7));
+    }
+};
+
 struct XorWindow {
     U previous = 0;
     unsigned lead = 64, trail = 64;
@@ -161,27 +221,27 @@ struct XorWindow {
         previous = raw;
     }
 
-    U read_first(BitReader& in) {
-        const unsigned zeros = in.get<true>(7);
+    U read_first(FastMsbReader& in) {
+        const unsigned zeros = unsigned(in.get(7));
         require(zeros <= 64);
-        if (zeros < 64) previous = ((in.get<true>(63 - zeros) << 1) | 1) << zeros;
+        if (zeros < 64) previous = ((in.get(63 - zeros) << 1) | 1) << zeros;
         return previous;
     }
 
-    U read(BitReader& in) {
-        const unsigned flag = in.get<true>(2);
+    U read(FastMsbReader& in) {
+        const unsigned flag = unsigned(in.get(2));
         if (flag == 1) return previous;
         if (flag == 0) {
             require(lead + trail < 64);
-            previous ^= in.get<true>(64 - lead - trail) << trail;
+            previous ^= in.get(64 - lead - trail) << trail;
         } else {
-            lead = leading_round[in.get<true>(3)];
+            lead = leading_round[in.get(3)];
             const unsigned center_width = flag == 2 ? 4 : 6;
-            unsigned center = in.get<true>(center_width);
+            unsigned center = unsigned(in.get(center_width));
             if (!center) center = 1U << center_width;
             require(lead + center <= 64);
             trail = 64 - lead - center;
-            previous ^= ((in.get<true>(center - 1) << 1) | 1) << trail;
+            previous ^= ((in.get(center - 1) << 1) | 1) << trail;
         }
         return previous;
     }
@@ -207,15 +267,16 @@ inline void elf_encode(BitWriter& out, const U* input, size_t n) {
 }
 
 inline void elf_decode(BitReader& in, U* output, size_t n) {
+    elf::FastMsbReader reader(in);
     elf::XorWindow window;
     int beta = elf::initial_beta;
     for (size_t i = 0; i < n; ++i) {
         bool erased = true;
-        if (in.get<true>(1)) {
-            erased = in.get<true>(1);
-            if (erased) beta = in.get<true>(4);
+        if (reader.get(1)) {
+            erased = reader.get(1) != 0;
+            if (erased) beta = int(reader.get(4));
         }
-        const U raw = i ? window.read(in) : window.read_first(in);
+        const U raw = i ? window.read(reader) : window.read_first(reader);
         if (!erased) {
             output[i] = raw;
             continue;
@@ -232,6 +293,7 @@ inline void elf_decode(BitReader& in, U* output, size_t n) {
         }
         output[i] = bits(restored) | (raw & elf::sign_bit);
     }
+    reader.sync(in);
     in.align_msb();
 }
 }
