@@ -352,6 +352,16 @@ def _engine_library():
         encode.argtypes = [_POINTER, _POINTER, _SIZE, ct.POINTER(_POINTER),
                            ct.POINTER(_SIZE), ct.POINTER(_EngineStats)]
         encode.restype = ct.c_int
+    lib.m2s_engine_encode_stream.argtypes = [
+        ct.POINTER(_EngineConfig), _POINTER, _SIZE, _SIZE,
+        ct.POINTER(_POINTER), ct.POINTER(_SIZE),
+        ct.POINTER(_EngineStats), ct.POINTER(_EngineStats),
+    ]
+    lib.m2s_engine_encode_stream.restype = ct.c_int
+    lib.m2s_stream_decode_info.argtypes = [_POINTER, _SIZE, ct.POINTER(_SIZE), ct.POINTER(_SIZE)]
+    lib.m2s_stream_decode_info.restype = ct.c_int
+    lib.m2s_stream_decode_native.argtypes = [_POINTER, _SIZE, _POINTER, _SIZE, _SIZE, ct.POINTER(ct.c_double)]
+    lib.m2s_stream_decode_native.restype = ct.c_int
     lib.m2s_decode_chunk_native.argtypes = [_POINTER, _SIZE, _SIZE, _SIZE, _POINTER, ct.c_int]
     lib.m2s_decode_column_native.argtypes = [
         _POINTER, _SIZE, _SIZE, _SIZE, _SIZE, _POINTER, ct.POINTER(_SIZE), ct.POINTER(_SIZE), ct.c_int,
@@ -393,6 +403,35 @@ class NativeChunkEngine:
         ):
             raise ValueError("native M2S chunk encoding failed")
         return ct.string_at(output, length.value), self._stats
+
+
+def encode_stream_native(config, values, chunk_size):
+    lib = _engine_library()
+    cfg = _EngineConfig(*config)
+    output, length = _POINTER(), _SIZE()
+    total_stats, last_stats = _EngineStats(), _EngineStats()
+    if lib.m2s_engine_encode_stream(
+        ct.byref(cfg), values.ctypes.data, len(values), chunk_size,
+        ct.byref(output), ct.byref(length), ct.byref(total_stats), ct.byref(last_stats),
+    ):
+        raise ValueError("native M2S stream encoding failed")
+    return ct.string_at(output, length.value), total_stats, last_stats
+
+
+def decode_stream_native(payload):
+    lib = _engine_library()
+    source = np.frombuffer(payload, dtype=np.uint8)
+    rows, cols = _SIZE(), _SIZE()
+    if lib.m2s_stream_decode_info(source.ctypes.data, source.size, ct.byref(rows), ct.byref(cols)):
+        raise ValueError("invalid M2S v4/v5 stream")
+    output = np.empty((rows.value, cols.value), dtype=np.float64)
+    decode_s = ct.c_double(0.0)
+    if lib.m2s_stream_decode_native(
+        source.ctypes.data, source.size, output.ctypes.data,
+        rows.value, cols.value, ct.byref(decode_s),
+    ):
+        raise ValueError("invalid M2S v4/v5 chunk or residual reference")
+    return output, decode_s.value
 
 
 def decode_chunk_native(frame, rows, columns, *, zone_map=False):

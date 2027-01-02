@@ -48,12 +48,15 @@ def _evaluate(dataset, method, values, codec, bandwidth, edge_diagnostic=None):
     payload = codec.encode(values)
     encode_wall = perf_counter() - start
     start = perf_counter()
-    decoded_chunks = list(codec.iter_decode(payload))
-    # Include matrix assembly as in the public full-stream decoder.
-    decoded = np.concatenate(decoded_chunks, axis=0)
+    decoded = codec.decode(payload)
     decode_wall = perf_counter() - start
+    verified = verify_chunks(
+        values,
+        (decoded[i:i + codec.chunk_size] for i in range(0, len(decoded), codec.chunk_size)),
+        codec.chunk_size,
+        f"{dataset}/{method}",
+    )
     del decoded
-    verified = verify_chunks(values, decoded_chunks, codec.chunk_size, f"{dataset}/{method}")
     raw, compressed = values.nbytes, len(payload)
     result = {
         "dataset": dataset, "method": method, "rows": values.shape[0], "channels": values.shape[1],

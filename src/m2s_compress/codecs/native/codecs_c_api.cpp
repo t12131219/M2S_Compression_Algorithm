@@ -244,41 +244,114 @@ extern "C" int m2s_encode_chunk_native(NativeChunkEngine* engine, const double* 
     return m2s_engine_encode_chunk(engine, chunk, rows, output, length, stats);
 }
 
+namespace {
+struct DecodeWorkspace {
+    std::vector<DirectoryEntry> entries;
+    std::vector<uint8_t> state, scratch;
+    std::vector<size_t> chain;
+    std::vector<U> columns;
+};
+
+void decode_chunk_into(const uint8_t* input, size_t size, size_t cols, size_t rows,
+                       U* output, int zone_map, DecodeWorkspace& ws) {
+    ChunkFrame frame(input, size, cols, zone_map);
+    require(frame.rows == rows && (!cols || rows <= SIZE_MAX / 8 / cols));
+    ws.entries.resize(cols);
+    ws.state.assign(cols, 0);
+    ws.chain.clear();
+    ws.columns.resize(rows * cols);
+    size_t offset = 0;
+    for (size_t j = 0; j < cols; ++j) {
+        ws.entries[j] = frame.entry(j);
+        require(ws.entries[j].offset == offset);
+        offset += ws.entries[j].length;
+    }
+    require(offset == frame.payload_bytes);
+    for (size_t j = 0; j < cols; ++j) {
+        if (ws.state[j] == 2) continue;
+        int32_t col = int32_t(j);
+        while (col >= 0 && ws.state[col] != 2) {
+            require(ws.state[col] == 0);
+            ws.state[col] = 1;
+            ws.chain.push_back(col);
+            col = ws.entries[col].parent;
+        }
+        for (auto it = ws.chain.rbegin(); it != ws.chain.rend(); ++it) {
+            size_t index = *it;
+            auto entry = ws.entries[index];
+            const U* anchor = entry.parent < 0 ? nullptr : ws.columns.data() + size_t(entry.parent) * rows;
+            frame.decode(entry, anchor, ws.columns.data() + index * rows, ws.scratch);
+            ws.state[index] = 2;
+        }
+        ws.chain.clear();
+    }
+    transpose_words(ws.columns.data(), output, cols, rows);
+}
+}
+
+// The returned buffer points to thread-local scratch and remains valid until
+// the next m2s_engine_encode_stream call on the same thread.
+extern "C" int m2s_engine_encode_stream(const EngineConfig* config, const double* input, size_t rows,
+                                        size_t chunk_rows, const uint8_t** output, size_t* length,
+                                        EngineStats* total_stats, EngineStats* last_stats) noexcept {
+    *output = nullptr;
+    *length = 0;
+    try {
+        require(config && chunk_rows && chunk_rows <= UINT32_MAX && config->cols < (1u << 31) &&
+                (!config->cols || rows <= SIZE_MAX / 8 / config->cols));
+        NativeChunkEngine engine(*config);
+        static thread_local std::vector<uint8_t> stream;
+        stream.clear();
+        const size_t raw_bytes = rows * config->cols * 8;
+        const size_t target_cap = raw_bytes <= SIZE_MAX - 4108 ? raw_bytes + 4108 : raw_bytes;
+        if (stream.capacity() < target_cap) stream.reserve(target_cap);
+
+        auto assemble_start = std::chrono::steady_clock::now();
+        const uint8_t* magic = reinterpret_cast<const uint8_t*>(config->zone_map ? "M2S\x05" : "M2S\x04");
+        stream.insert(stream.end(), magic, magic + 4);
+        uint32_t cols_word = uint32_t(config->cols);
+        const auto* cols_bytes = reinterpret_cast<const uint8_t*>(&cols_word);
+        stream.insert(stream.end(), cols_bytes, cols_bytes + 4);
+        double assemble_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - assemble_start).count();
+
+        EngineStats total{}, last{};
+        for (size_t offset = 0; offset < rows; offset += chunk_rows) {
+            const size_t count = std::min(chunk_rows, rows - offset);
+            engine.encode(input + offset * config->cols, count);
+            auto copy_start = std::chrono::steady_clock::now();
+            stream.insert(stream.end(), engine.frame.begin(), engine.frame.end());
+            assemble_s += std::chrono::duration<double>(std::chrono::steady_clock::now() - copy_start).count();
+            const auto& st = engine.stats;
+            total.sketch_s += st.sketch_s;
+            total.mv_s += st.mv_s;
+            total.route_s += st.route_s;
+            total.encode_s += st.encode_s;
+            total.graph_s += st.graph_s;
+            total.fit_s += st.fit_s;
+            total.pack_s += st.pack_s;
+            for (size_t k = 0; k < 15; ++k) total.counts[k] += st.counts[k];
+            total.forest_reused_chunks += st.forest_reused_chunks;
+            total.forest_rebuilt_chunks += st.forest_rebuilt_chunks;
+            last = st;
+        }
+        auto tail_start = std::chrono::steady_clock::now();
+        const uint8_t zero[4]{0, 0, 0, 0};
+        stream.insert(stream.end(), zero, zero + 4);
+        total.encode_s += assemble_s + std::chrono::duration<double>(std::chrono::steady_clock::now() - tail_start).count();
+
+        *output = stream.data();
+        *length = stream.size();
+        if (total_stats) *total_stats = total;
+        if (last_stats) *last_stats = last;
+        return 0;
+    } catch (...) { return -1; }
+}
+
 extern "C" int m2s_decode_chunk_native(const uint8_t* input, size_t size, size_t cols,
                                       size_t rows, U* output, int zone_map) noexcept {
     try {
-        ChunkFrame frame(input, size, cols, zone_map);
-        require(frame.rows == rows && (!cols || rows <= SIZE_MAX / 8 / cols));
-        std::vector<DirectoryEntry> entries(cols);
-        std::vector<uint8_t> state(cols), scratch;
-        std::vector<size_t> chain;
-        std::vector<U> columns(rows * cols);
-        size_t offset = 0;
-        for (size_t j = 0; j < cols; ++j) {
-            entries[j] = frame.entry(j);
-            require(entries[j].offset == offset);
-            offset += entries[j].length;
-        }
-        require(offset == frame.payload_bytes);
-        for (size_t j = 0; j < cols; ++j) {
-            if (state[j] == 2) continue;
-            int32_t col = int32_t(j);
-            while (col >= 0 && state[col] != 2) {
-                require(state[col] == 0);
-                state[col] = 1;
-                chain.push_back(col);
-                col = entries[col].parent;
-            }
-            for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
-                size_t index = *it;
-                auto entry = entries[index];
-                const U* anchor = entry.parent < 0 ? nullptr : columns.data() + size_t(entry.parent) * rows;
-                frame.decode(entry, anchor, columns.data() + index * rows, scratch);
-                state[index] = 2;
-            }
-            chain.clear();
-        }
-        transpose_words(columns.data(), output, cols, rows);
+        DecodeWorkspace ws;
+        decode_chunk_into(input, size, cols, rows, output, zone_map, ws);
         return 0;
     } catch (...) { return -1; }
 }
@@ -489,14 +562,42 @@ extern "C" int m2s_encode_parallel(const EngineConfig* config, const double* inp
     }, true);
 }
 
+extern "C" int m2s_stream_decode_info(const uint8_t* data, size_t size,
+                                      size_t* rows, size_t* cols) noexcept {
+    try {
+        q::Index index(data, size);
+        *rows = index.rows;
+        *cols = index.cols;
+        return 0;
+    } catch (...) { return -1; }
+}
+
+extern "C" int m2s_stream_decode_native(const uint8_t* data, size_t size,
+                                        U* output, size_t expected_rows, size_t expected_cols,
+                                        double* decode_s) noexcept {
+    try {
+        auto start = q::Clock::now();
+        q::Index index(data, size);
+        require(index.rows == expected_rows && index.cols == expected_cols);
+        static thread_local DecodeWorkspace ws;
+        for (const auto& chunk : index.chunks) {
+            decode_chunk_into(chunk.data, chunk.size, index.cols, chunk.rows,
+                              output + chunk.start_row * index.cols, chunk.zone_map, ws);
+        }
+        if (decode_s) *decode_s = std::chrono::duration<double>(q::Clock::now() - start).count();
+        return 0;
+    } catch (...) { return -1; }
+}
+
 extern "C" int m2s_decode_parallel(const q::Index* index, int threads,
                                    double* output, q::Stats* stats) noexcept {
     return q::timed(stats, [&](q::Stats& counters) {
         q::parallel(index->chunks.size(), threads, counters, [&](size_t first, size_t end, q::Stats& local) {
+            DecodeWorkspace ws;
             for (size_t i = first; i < end; ++i) {
                 const auto& chunk = index->chunks[i];
                 auto* dest = reinterpret_cast<U*>(output) + chunk.start_row * index->cols;
-                require(m2s_decode_chunk_native(chunk.data, chunk.size, index->cols, chunk.rows, dest, chunk.zone_map) == 0);
+                decode_chunk_into(chunk.data, chunk.size, index->cols, chunk.rows, dest, chunk.zone_map, ws);
                 local.bytes_read += chunk.size;
                 local.cols_decoded += index->cols;
             }

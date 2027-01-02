@@ -1448,3 +1448,59 @@ def test_native_parallel_queries_one_thread():
     columns = [2, 0]
     totals, _ = stream.sum_parallel(columns, threads=1)
     np.testing.assert_array_equal(totals, values[:, columns].sum(axis=0))
+
+
+@pytest.mark.parametrize("enable_zone_map", [False, True])
+def test_single_ffi_stream_encode_decode_matches_iter_exactly(enable_zone_map):
+    rng = np.random.default_rng(2026)
+    rows = 413
+    base = rng.integers(-5000, 5000, size=(rows, 4)) / 100.0
+    values = np.column_stack([
+        base[:, 0],
+        base[:, 0] * 1.5 - 3.25 + rng.integers(-3, 4, size=rows) / 100.0,
+        base[:, 1] * np.pi,
+        base[:, 1] * np.pi * 2.0 + 1e-6,
+        np.full(rows, 42.0),
+        base[:, 2],
+    ])
+    values[:len(SPECIAL_WORDS), -1].view(np.uint64)[:] = SPECIAL_WORDS
+
+    kwargs = dict(chunk_size=128, enable_zone_map=enable_zone_map)
+    stream_enc = M2SCompressor(**kwargs)
+    iter_enc = M2SCompressor(**kwargs)
+    stream_payload = stream_enc.encode(values)
+    iter_payload = b"".join(iter_enc.iter_encode((values,), values.shape[1]))
+
+    assert stream_payload == iter_payload
+    for key in ("codec_selection_counts", "forest_reused_chunks", "forest_rebuilt_chunks"):
+        assert stream_enc.stats[key] == iter_enc.stats[key]
+    assert stream_enc.stats["mv_edge_activation_ratio"] == pytest.approx(
+        iter_enc.stats["mv_edge_activation_ratio"]
+    )
+    assert stream_enc.last_chunk_stats == iter_enc.last_chunk_stats
+    assert stream_enc.stats["encode_s"] > 0.0
+
+    dec = M2SCompressor()
+    expected = np.concatenate(list(M2SCompressor().iter_decode(stream_payload)), axis=0)
+    for buf in (stream_payload, bytearray(stream_payload), memoryview(stream_payload)):
+        actual = dec.decode(buf)
+        _equal(values, actual)
+        _equal(expected, actual)
+        assert dec.stats["decode_s"] >= 0.0
+
+    for bad in (stream_payload[:-1], stream_payload + b"\x00", stream_payload[:4] + b"\xff\xff\xff\xff" + stream_payload[8:]):
+        with pytest.raises(ValueError):
+            dec.decode(bad)
+
+
+@pytest.mark.parametrize("shape", [(0, 5), (10, 0), (0, 0)])
+def test_single_ffi_empty_shapes(shape):
+    values = np.empty(shape, dtype=np.float64)
+    enc = M2SCompressor(chunk_size=128)
+    payload = enc.encode(values)
+    iter_payload = b"".join(M2SCompressor(chunk_size=128).iter_encode((values,), shape[1]))
+    assert payload == iter_payload
+    decoded = M2SCompressor().decode(payload)
+    assert decoded.shape == shape
+    assert decoded.dtype == np.float64
+

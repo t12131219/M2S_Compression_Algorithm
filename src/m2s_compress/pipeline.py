@@ -13,7 +13,8 @@ from .codecs.base import as_float64
 from .codecs.general_codecs import get_codec
 from .codecs.native_bridge import (
     NativeChunkEngine, decode_chunk_native, decode_column_native, decode_const_rle,
-    decode_root_v4, normalize_max_depth, try_const_rle_encode,
+    decode_root_v4, decode_stream_native, encode_stream_native, normalize_max_depth,
+    try_const_rle_encode,
 )
 from .multivariate.correlation_graph import build_correlation_graph
 from .multivariate.residual_transform import PATH_A, decode_residual, encode_residual, select_path
@@ -409,7 +410,36 @@ class M2SCompressor:
         values = as_float64(values)
         if values.ndim != 2:
             raise ValueError("M2S expects a rows-by-channels matrix")
-        return b"".join(self.iter_encode((values,), values.shape[1]))
+        columns = values.shape[1]
+        if self._use_native:
+            if not 0 <= columns < 2**31:
+                raise ValueError("invalid column count")
+            self._reset_stats()
+            if self._bandit and self.router.column_cache is not None:
+                self.router.column_cache.entries.clear()
+            stream, total_stats, last_stats = encode_stream_native(
+                self._native_config(columns), values, self.chunk_size,
+            )
+            for name in _TIMERS[:-1]:
+                self.stats[name] = getattr(total_stats, name)
+            self.stats["forest_reused_chunks"] = total_stats.forest_reused_chunks
+            self.stats["forest_rebuilt_chunks"] = total_stats.forest_rebuilt_chunks
+            names = (*_CODEC_IDS, "const_rle", "mv_a", "mv_b")
+            counts = Counter({name: count for name, count in zip(names, total_stats.counts) if count})
+            self.stats["codec_selection_counts"].update(counts)
+            num_chunks = (len(values) + self.chunk_size - 1) // self.chunk_size if len(values) else 0
+            self._edges = counts["mv_a"] + counts["mv_b"]
+            self._slots = num_chunks * max(0, columns - 1)
+            self.stats["mv_edge_activation_ratio"] = self._edges / max(1, self._slots)
+            if num_chunks:
+                last_counts = Counter({name: count for name, count in zip(names, last_stats.counts) if count})
+                self.last_chunk_stats = {
+                    "codec_selection_counts": last_counts,
+                    "mv_edge_activation_ratio": last_stats.mv_edge_activation_ratio,
+                    "mv_bypassed": last_stats.mv_bypassed,
+                }
+            return stream
+        return b"".join(self.iter_encode((values,), columns))
 
     @staticmethod
     def _read_header(source):
@@ -468,6 +498,12 @@ class M2SCompressor:
         yield from self._iter_frames(source, *self._read_header(source))
 
     def decode(self, payload):
+        if not hasattr(payload, "read"):
+            view = memoryview(payload)
+            if len(view) >= 4 and view[:4].tobytes() in (_MAGIC, _ZONE_MAGIC):
+                output, decode_s = decode_stream_native(payload)
+                self.stats["decode_s"] = decode_s
+                return output
         source = payload if hasattr(payload, "read") else io.BytesIO(payload)
         columns, version = self._read_header(source)
         chunks = list(self._iter_frames(source, columns, version))
