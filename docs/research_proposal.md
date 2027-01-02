@@ -159,18 +159,18 @@ $$\mathcal{L}(a \mid \mathbf{f}_k, B) = T_{\text{enc}}(a) + \frac{S_{\text{comp}
 
 18 个未截断数据集（760.21 MB）的主基准采用 1 次预热和 5 次随机顺序计时。
 所有主基准轮次均按 IEEE-754 uint64 比较。静态 1、10、100 Mbps 的 E2E 使用每轮编码耗时与该轮发送耗时之和的中位数。
-M2S-CR achieved **4.4460× Macro CR**, **4.4556× Pooled CR**, **17.1056 mean bpv**, **183.38 MB/s equal-weight encode**, **184.01 MB/s pooled encode**, **940.19 MB/s equal-weight decode** and **749.50 MB/s pooled decode**. Native routing took **0.303 μs/routed-column** across univariate codec routes, excluding MV and Constant/RLE frames. Traffic encoded at **149.22 MB/s** with graph construction at **38.67%** of median encode time.
+M2S-CR achieved **4.4523× Macro CR**, **4.4542× Pooled CR**, **17.1087 mean bpv**, **253.49 MB/s equal-weight encode**, **261.12 MB/s pooled encode**, **2236.66 MB/s equal-weight decode** and **1577.79 MB/s pooled decode**. Native routing took **0.190 μs/routed-column** across univariate codec routes, excluding MV and Constant/RLE frames. Traffic encoded at **193.86 MB/s** with graph construction at **37.29%** of median encode time.
 The [Sprint diagnostic](../results/sprint_batch_2.md) found 900 negative-gain MV edges out of 25,768 (3.49%) against the native v4 oracle, wasting 316,338 bytes.
 15 种文件格式涵盖 Parquet、Blosc2、FPZIP-2D、整文件压缩以及 M2S/单变量列式布局。
 五个真实数据集的每集 20 个固定随机 Q5 谓词覆盖九种原生布局，并核验冷读前文件页驻留为零。带宽交叉点基于串行 I/O 和 CPU 模型。
-同输入消融覆盖 Top-8/16/32/Full、森林复用、原生路由和 24,576 行 Electricity 上不同块长的 warm-start。ElectricityLD 的森林复用命中率为 44/137（32.12%）。
+同输入消融覆盖 Top-8/16/32/Full、森林复用、原生路由和 24,576 行 Electricity 上不同块长的 warm-start。ElectricityLD 的森林复用命中率为 84/137（61.31%）。
 M2S 与 Parquet 的粒度比较覆盖 1,024、2,048、4,096、16,384、65,536 行。Parquet 查询预载元数据并由 Arrow C++ 执行计算。[粒度实验](../results/granularity_tradeoff_report.md)
-ElectricityLD M2S-CR bytes at 1,024 / 2,048 / 4,096 / 16,384 / 65,536 rows are 95,267,384 / 80,094,840 / 70,580,368 / 64,531,781 / 59,521,066.
-Full Traffic (17,544 × 862) measured 742.33× single-column scan speedup over decoding its stream and 13.48 MiB peak traced Python allocations. [Query and memory report](../results/query_memory_report.md)
+ElectricityLD M2S-CR bytes at 1,024 / 2,048 / 4,096 / 16,384 / 65,536 rows are 95,266,578 / 80,005,740 / 70,590,899 / 64,534,124 / 59,521,066.
+Full Traffic (17,544 × 862) measured 306.29× single-column scan speedup over decoding its stream and 13.48 MiB peak traced Python allocations. [Query and memory report](../results/query_memory_report.md)
 The mean univariate M2S-CR gap to the same-framing fixed oracle was 2.215 bpv in Suite 1 and 2.939 bpv in Suite 2.
 复现步骤包括第三方依赖获取、主数据及 SDRBench 获取、22 个规范化数组的哈希校验。详见 [环境清单](../configs/environment_manifest.json) 和 [数据集清单](../configs/dataset_manifest.json)。
-M2S-CR 的原生路由耗时为 0.303 μs/实际路由列，汇总编码吞吐为 184.01 MB/s。
-统一 N=1024 时，Electricity 的 1T→16T 编码压缩率变化为 -0.029%。
+M2S-CR 的原生路由耗时为 0.190 μs/实际路由列，汇总编码吞吐为 261.12 MB/s。
+统一 N=1024 时，Electricity 的 1T→16T 编码压缩率变化为 -0.204%。
 Q1–Q7 的无界对照使用 max_depth=0。SCAN、Point、Slice 与 Decode 进行按位校验，SUM 和 FilterSUM 使用 allclose(atol=1e-9, rtol=1e-11, equal_nan=True)。TSC ticks 来自校准后的 __rdtsc()。M2S v5 的 Zone-Map 支持整块裁剪，v4 的过滤聚合可在计算谓词后跳过目标列。完整数据及复现入口见 [README](../README.md)。
 
 <!-- wave3-results:end -->

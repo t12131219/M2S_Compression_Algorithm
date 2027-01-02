@@ -23,29 +23,29 @@ Compression round trips compare IEEE-754 binary64 bit patterns. Query aggregatio
 
 The [benchmark report](results/report.md) covers 18 uncapped datasets (760.21 MB), with one warm-up and five timed repetitions per method in randomized order (seed 42). Static E2E takes the median of encode plus transmission time paired within each trial. The raw trials support per-dataset median throughput, IQR and encode P95. Macro metrics weight datasets equally. Pooled CR divides total raw bytes by total compressed bytes. Pooled encode divides total raw bytes by summed dataset median encode times.
 
-M2S-CR achieved **4.4460× Macro CR**, **4.4556× Pooled CR**, **17.1056 mean bpv**, **183.38 MB/s equal-weight encode**, **184.01 MB/s pooled encode**, **940.19 MB/s equal-weight decode** and **749.50 MB/s pooled decode**. Native routing took **0.303 μs/routed-column** across univariate codec routes, excluding MV and Constant/RLE frames. Traffic encoded at **149.22 MB/s** with graph construction at **38.67%** of median encode time.
+M2S-CR achieved **4.4523× Macro CR**, **4.4542× Pooled CR**, **17.1087 mean bpv**, **253.49 MB/s equal-weight encode**, **261.12 MB/s pooled encode**, **2236.66 MB/s equal-weight decode** and **1577.79 MB/s pooled decode**. Native routing took **0.190 μs/routed-column** across univariate codec routes, excluding MV and Constant/RLE frames. Traffic encoded at **193.86 MB/s** with graph construction at **37.29%** of median encode time.
 
 | Method | Execution path | Macro CR | Pooled CR | W/T/L vs M2S-CR |
 | --- | --- | --- | --- | --- |
 | OfflineTree-Standard-LODO | Python-Router | 4.3341 | 2.6115 | 7/1/10 |
 | Sample-and-Select | Python-Router | 4.0409 | 3.7506 | 2/0/16 |
-| AdaEdge-inspired UCB | Python-Router | 3.0480 | 2.7542 | 0/0/18 |
-| Static-CrossColumn-ALP | Native-C++ | 3.6035 | 2.1237 | 5/0/13 |
+| AdaEdge-inspired UCB | Python-Router | 3.0430 | 2.7541 | 0/0/18 |
+| Static-CrossColumn-ALP | Native-C++ | 3.6035 | 2.1254 | 5/0/13 |
 
 | Uplink | Lowest mean normalized E2E | Mean normalized E2E |
 | --- | --- | --- |
-| 1 Mbps | M2S-E2E-1Mbps | 1.038× |
-| 10 Mbps | M2S-E2E-1Mbps | 1.038× |
-| 100 Mbps | M2S-E2E-100Mbps | 1.064× |
+| 1 Mbps | M2S-CR | 1.037× |
+| 10 Mbps | M2S-CR | 1.036× |
+| 100 Mbps | M2S-E2E-100Mbps | 1.050× |
 
 | Dataset | M2S-CR | ALP CR | Zstd CR |
 | --- | --- | --- | --- |
-| JenaClimate | 7.4198 | 5.5584 | 3.2075 |
-| Traffic | 5.9163 | 4.8264 | 2.1017 |
-| ElectricityLD | 4.3578 | 1.4449 | 4.3633 |
-| UCIHydraulic | 6.3199 | 5.6819 | 4.0582 |
-| UCIGasDrift | 2.6759 | 2.3071 | 1.0842 |
-| UCIHARInertial | 2.1139 | 2.0656 | 1.0505 |
+| JenaClimate | 7.4082 | 5.5662 | 3.2075 |
+| Traffic | 5.9212 | 4.8648 | 2.1017 |
+| ElectricityLD | 4.3579 | 1.4475 | 4.3633 |
+| UCIHydraulic | 6.4001 | 5.7929 | 4.0582 |
+| UCIGasDrift | 2.6509 | 2.3177 | 1.0842 |
+| UCIHARInertial | 2.1041 | 2.0323 | 1.0505 |
 
 The [Sprint diagnostic](results/sprint_batch_2.md) found 900 negative-gain MV edges out of 25,768 (3.49%) against the native v4 oracle, wasting 316,338 bytes.
 
@@ -98,13 +98,13 @@ M2S-MST uses the unbounded forest (max_depth=0). M2S-DeepBounded uses max_depth=
 
 | Query | M2S-Star GB/s · TSC ticks/value | M2S-MST GB/s · TSC ticks/value | M2S-DeepBounded GB/s · TSC ticks/value |
 | --- | --- | --- | --- |
-| Q1 | 0.814–1.71 · 11.8–24.8 | 0.649–1.43 · 14.1–31.9 | 0.681–1.57 · 12.8–30 |
-| Q2 | 0.446–2.55 · 7.89–45.1 | 0.0309–1.16 · 17.3–670 | 0.0363–1.51 · 13.3–562 |
-| Q3 | 0.831–1.68 · 12.1–24.9 | 0.125–1.13 · 17.9–166 | 0.104–1.27 · 16.4–197 |
-| Q4 | 0.478–2.22 · 9.06–42.1 | 0.0407–1.34 · 15–509 | 0.047–1.5 · 13.5–435 |
-| Q5 | 0.903–2.49 · 8.11–22.9 | 0.12–0.842 · 23.9–173 | 0.0283–1.49 · 13.5–722 |
-| Q6 | 0.000998–1.12 · 18–2.07e+04 | 8.93e-05–0.444 · 45.4–2.32e+05 | 4.56e-05–0.778 · 25.9–4.48e+05 |
-| Q7 | 0.675–1.12 · 18–30.7 | 0.1–0.949 · 21.3–204 | 0.0361–1.13 · 18.4–557 |
+| Q1 | 2.16–4.83 · 4.16–8.81 | 1.73–4.54 · 4.42–11 | 1.52–4.31 · 4.66–11.7 |
+| Q2 | 1.92–6.24 · 3.13–9.87 | 0.127–2.57 · 7.81–150 | 0.0895–3.56 · 5.65–199 |
+| Q3 | 2.09–4.9 · 3.99–9.1 | 0.392–2.84 · 6.89–48.5 | 0.264–2.94 · 6.66–67.7 |
+| Q4 | 1.94–4.63 · 4.29–9.8 | 0.146–3.9 · 5.15–122 | 0.117–3.92 · 5.12–168 |
+| Q5 | 2.2–5.09 · 3.84–8.64 | 0.261–3.44 · 5.84–68.5 | 0.0967–3.39 · 5.92–203 |
+| Q6 | 0.00241–2.59 · 7.77–7.89e+03 | 0.000208–1.43 · 14.1–8.58e+04 | 0.000121–2.11 · 9.52–1.62e+05 |
+| Q7 | 1.78–3.82 · 5.12–10.7 | 0.275–2.65 · 7.37–65 | 0.112–2.96 · 6.61–176 |
 
 Ranges cover all applicable datasets, variants and selectivities. See the [query report](results/queries_and_multicore_report.md) for per-dataset results.
 
@@ -112,20 +112,20 @@ Q5 avoided reading the target payload on 24.8–73.1% of chunks after reading th
 
 | Dataset · chunks | Operation | 1T GB/s | 2T GB/s | 4T GB/s | 8T GB/s | 16T GB/s | 16T speedup |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Electricity · 64 | decode | 1.467 | 2.409 | 4.417 | 6.070 | 6.946 | 4.74× |
-| Electricity · 64 | encode | 0.200 | 0.383 | 0.709 | 1.140 | 1.587 | 7.92× |
-| Electricity · 64 | sum_10pct | 1.607 | 2.922 | 3.086 | 5.244 | 6.512 | 4.05× |
-| Electricity · 64 | sum_all | 1.652 | 3.001 | 6.010 | 7.469 | 11.641 | 7.05× |
-| JenaClimate · 872 | decode | 1.263 | 2.346 | 3.398 | 5.776 | 9.151 | 7.25× |
-| JenaClimate · 872 | encode | 0.293 | 0.508 | 0.851 | 1.376 | 2.335 | 7.98× |
-| JenaClimate · 872 | sum_10pct | 1.117 | 1.550 | 2.423 | 4.073 | 5.348 | 4.79× |
-| JenaClimate · 872 | sum_all | 1.357 | 2.593 | 3.983 | 7.257 | 11.184 | 8.24× |
-| Traffic · 32 | decode | 0.640 | 1.331 | 2.512 | 3.959 | 5.245 | 8.20× |
-| Traffic · 32 | encode | 0.149 | 0.246 | 0.520 | 0.766 | 0.904 | 6.05× |
-| Traffic · 32 | sum_10pct | 0.797 | 1.157 | 2.318 | 3.693 | 6.489 | 8.14× |
-| Traffic · 32 | sum_all | 0.820 | 1.294 | 2.805 | 4.204 | 7.538 | 9.19× |
+| Electricity · 64 | decode | 3.359 | 6.621 | 10.782 | 13.271 | 11.504 | 3.42× |
+| Electricity · 64 | encode | 0.343 | 0.641 | 1.166 | 2.031 | 2.497 | 7.29× |
+| Electricity · 64 | sum_10pct | 4.163 | 7.261 | 12.602 | 22.963 | 25.021 | 6.01× |
+| Electricity · 64 | sum_all | 4.865 | 9.898 | 17.665 | 31.937 | 37.538 | 7.72× |
+| JenaClimate · 872 | decode | 3.101 | 5.419 | 9.208 | 15.115 | 11.760 | 3.79× |
+| JenaClimate · 872 | encode | 0.523 | 1.012 | 1.840 | 3.267 | 4.422 | 8.45× |
+| JenaClimate · 872 | sum_10pct | 3.140 | 6.216 | 11.474 | 17.932 | 19.180 | 6.11× |
+| JenaClimate · 872 | sum_all | 4.373 | 8.461 | 17.124 | 33.644 | 41.831 | 9.56× |
+| Traffic · 32 | decode | 2.364 | 3.872 | 6.543 | 8.784 | 9.254 | 3.91× |
+| Traffic · 32 | encode | 0.225 | 0.407 | 0.684 | 1.061 | 1.437 | 6.38× |
+| Traffic · 32 | sum_10pct | 2.485 | 4.471 | 8.779 | 13.198 | 17.520 | 7.05× |
+| Traffic · 32 | sum_all | 2.988 | 5.420 | 10.513 | 16.340 | 22.640 | 7.58× |
 
-With uniform N=1024, Electricity encode CR went from 6.299312× at 1T to 6.297484× at 16T (-0.029%). The CSV includes summed worker ticks per value and the same quantity divided by the worker count.
+With uniform N=1024, Electricity encode CR went from 6.335989× at 1T to 6.323063× at 16T (-0.204%). The CSV includes summed worker ticks per value and the same quantity divided by the worker count.
 
 On the matched tree-depth inputs, Star retained 92.06–100.00% of MST CR. All four depths use the unified top-16 parent shortlist. [Tree-depth report](results/tree_depth_report.md)
 
@@ -133,38 +133,38 @@ On the matched tree-depth inputs, Star retained 92.06–100.00% of MST CR. All f
 
 | Dataset | Threads | Competitor | B* (MB/s) | Star faster |
 | --- | --- | --- | --- | --- |
-| JenaClimate | 1 | ALP | 97.6677 | below |
-| JenaClimate | 1 | Uncompressed-Columnar | 2186.3795 | below |
-| JenaClimate | 16 | ALP | 928.6307 | below |
+| JenaClimate | 1 | ALP | 412.8011 | below |
+| JenaClimate | 1 | Uncompressed-Columnar | 35925.3395 | below |
+| JenaClimate | 16 | ALP | 8430.8268 | below |
 | JenaClimate | 16 | Uncompressed-Columnar | — | all |
-| Traffic | 1 | ALP | 47.5120 | below |
-| Traffic | 1 | Uncompressed-Columnar | 1148.1162 | below |
-| Traffic | 16 | ALP | 453.4971 | below |
+| Traffic | 1 | ALP | 164.0076 | below |
+| Traffic | 1 | Uncompressed-Columnar | 7926.5040 | below |
+| Traffic | 16 | ALP | 3310.8890 | below |
 | Traffic | 16 | Uncompressed-Columnar | — | all |
 
 | Dataset · 16T | 100 MB/s | 1 GB/s | 50 GB/s |
 | --- | --- | --- | --- |
-| JenaClimate | M2S-MST-ZM | ALP | ALP |
-| Traffic | M2S-MST | ALP | ALP |
+| JenaClimate | M2S-MST-ZM | M2S-MST-ZM | ALP-ZM |
+| Traffic | M2S-MST | M2S-Star-ZM | ALP |
 
 | High-pruning cold Q5 · P50/P95 ms | JenaClimate | Weather | Electricity | Traffic | UCIHydraulic |
 | --- | --- | --- | --- | --- | --- |
-| ALP | 6.810 / 6.838 | 8.122 / 8.484 | 8.706 / 9.161 | 6.882 / 7.602 | 22.327 / 23.311 |
-| ALP-ZM | 5.623 / 6.288 | 6.638 / 6.813 | 7.313 / 7.819 | 5.595 / 6.010 | 14.134 / 15.008 |
-| M2S-MST | 6.226 / 6.298 | 1.210 / 1.284 | 13.952 / 14.608 | 22.104 / 22.795 | 7.486 / 8.322 |
-| M2S-MST-ZM | 5.392 / 5.557 | 1.256 / 1.272 | 12.305 / 12.679 | 13.026 / 13.384 | 4.946 / 6.245 |
-| M2S-Star | 4.672 / 5.078 | 2.814 / 2.852 | 10.216 / 10.802 | 8.107 / 8.397 | 7.061 / 7.639 |
-| M2S-Star-ZM | 7.797 / 9.973 | 1.129 / 1.206 | 8.826 / 9.653 | 6.716 / 6.949 | 4.315 / 4.398 |
-| M2S-Uni | 6.927 / 7.108 | 7.406 / 7.626 | 8.533 / 8.774 | 6.048 / 6.916 | 22.397 / 22.626 |
-| M2S-Uni-ZM | 5.496 / 6.272 | 6.316 / 6.814 | 7.132 / 7.515 | 5.737 / 6.181 | 5.297 / 5.380 |
-| Parquet-BSS-Zstd | 62.558 / 62.892 | 5.780 / 6.020 | 6.751 / 7.120 | 11.092 / 11.574 | 9.464 / 9.706 |
-| Parquet-Zstd-Dict | 50.655 / 59.040 | 7.649 / 8.144 | 7.059 / 7.171 | 11.328 / 12.025 | 6.606 / 7.614 |
-| Parquet-Zstd-Plain | 52.859 / 63.161 | 6.707 / 7.057 | 6.939 / 7.079 | 10.854 / 11.262 | 7.675 / 8.637 |
-| Uncompressed-Columnar | 68.809 / 72.554 | 8.029 / 8.789 | 5.341 / 5.782 | 3.729 / 4.478 | 16.548 / 18.564 |
-| Zstd | 61.862 / 94.425 | 9.636 / 9.701 | 9.249 / 9.560 | 7.272 / 7.899 | 23.619 / 25.604 |
-| Zstd-ZM | 44.334 / 45.596 | 7.644 / 7.849 | 7.689 / 8.155 | 6.495 / 6.925 | 15.863 / 16.618 |
+| ALP | 7.127 / 7.434 | 8.995 / 11.243 | 7.893 / 7.957 | 5.654 / 6.315 | 13.729 / 15.365 |
+| ALP-ZM | 5.303 / 5.734 | 7.027 / 9.480 | 6.716 / 6.795 | 5.492 / 5.772 | 13.535 / 14.375 |
+| M2S-MST | 4.272 / 4.651 | 1.175 / 1.642 | 12.315 / 12.576 | 21.372 / 21.440 | 17.780 / 19.298 |
+| M2S-MST-ZM | 5.002 / 5.376 | 1.247 / 1.326 | 11.453 / 11.563 | 12.889 / 14.456 | 4.260 / 5.288 |
+| M2S-Star | 3.727 / 3.923 | 7.256 / 8.405 | 9.582 / 9.704 | 8.159 / 9.455 | 5.399 / 5.537 |
+| M2S-Star-ZM | 5.483 / 5.604 | 1.133 / 1.259 | 8.053 / 8.077 | 6.675 / 7.310 | 4.069 / 4.128 |
+| M2S-Uni | 7.116 / 7.408 | 8.764 / 9.194 | 8.038 / 8.217 | 5.755 / 6.146 | 5.963 / 6.676 |
+| M2S-Uni-ZM | 5.285 / 82.585 | 6.880 / 7.401 | 6.714 / 6.791 | 6.083 / 6.302 | 4.147 / 4.648 |
+| Parquet-BSS-Zstd | 61.100 / 61.883 | 6.459 / 6.861 | 6.879 / 7.391 | 11.022 / 11.358 | 8.599 / 9.525 |
+| Parquet-Zstd-Dict | 48.389 / 52.563 | 7.529 / 8.952 | 7.211 / 8.242 | 11.491 / 12.283 | 6.266 / 6.721 |
+| Parquet-Zstd-Plain | 51.194 / 52.412 | 6.587 / 8.258 | 7.146 / 7.388 | 10.521 / 10.836 | 7.200 / 7.377 |
+| Uncompressed-Columnar | 61.447 / 62.016 | 9.226 / 9.565 | 4.994 / 5.039 | 3.467 / 4.382 | 15.047 / 15.664 |
+| Zstd | 59.353 / 62.284 | 10.076 / 10.612 | 8.365 / 8.631 | 7.844 / 8.114 | 21.956 / 23.294 |
+| Zstd-ZM | 43.698 / 44.613 | 8.314 / 9.829 | 6.895 / 7.168 | 6.931 / 8.010 | 14.571 / 14.829 |
 
-Star Zone-Map storage overhead was 0.61–0.73%. The [storage report](results/storage_query_tradeoff_report.md) documents 20 seeded predicates per dataset, cache residency checks and the serialized pread-byte plus decode-CPU bandwidth model. [Figure 10](results/figures/fig10_storage_query_pareto.png) shows the capacity–latency frontier, random cold Q5 distributions and same-input ablations.
+Star Zone-Map storage overhead was 0.61–0.72%. The [storage report](results/storage_query_tradeoff_report.md) documents 20 seeded predicates per dataset, cache residency checks and the serialized pread-byte plus decode-CPU bandwidth model. [Figure 10](results/figures/fig10_storage_query_pareto.png) shows the capacity–latency frontier, random cold Q5 distributions and same-input ablations.
 
 ### Controlled dynamic traces
 
@@ -227,39 +227,39 @@ Blosc2 traded compression ratio for throughput. The archival LZMA runs use prese
 
 | Traffic parent shortlist | Encode MB/s | CR |
 | --- | --- | --- |
-| Full | 37.74 | 5.9031 |
-| Top-32 | 142.35 | 5.9190 |
-| Top-16 | 174.39 | 5.9371 |
-| Top-8 | 194.10 | 5.9420 |
+| Full | 41.10 | 5.9053 |
+| Top-32 | 171.17 | 5.9230 |
+| Top-16 | 219.29 | 5.9426 |
+| Top-8 | 252.28 | 5.9488 |
 
 | Electricity rows/chunk · 24,576 rows · 16T | Warm-start CR change vs independent |
 | --- | --- |
-| 256 | +1.8504% |
-| 512 | +4.5045% |
-| 1024 | -0.2684% |
+| 256 | +1.8397% |
+| 512 | +4.4778% |
+| 1024 | -0.0620% |
 | 2048 | -0.2157% |
 
-ElectricityLD reused 44/137 forests (32.12%) with 1.25× graph-time speedup over Force-Rebuild. Greedy, SlowDecay and ColumnCache use the same native engine. [Report](results/causal_ablations_report.md)
+ElectricityLD reused 84/137 forests (61.31%) with 2.40× graph-time speedup over Force-Rebuild. Greedy, SlowDecay and ColumnCache use the same native engine. [Report](results/causal_ablations_report.md)
 
 ### Matched chunk and row-group sweep
 
 | Rows | M2S-CR | M2S-Star-ZM | M2S-Uni | Parquet-BSS-Zstd | Parquet-Zstd-Dict | Parquet-Zstd-Plain |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1,024 | 4.4556 | 4.4361 | 4.2031 | 1.5874 | 2.7562 | 2.8177 |
-| 2,048 | 4.9221 | 4.9102 | 4.5711 | 1.6384 | 3.2985 | 3.2386 |
-| 4,096 | 5.1797 | 5.1728 | 4.8107 | 1.6445 | 3.7499 | 3.5570 |
-| 16,384 | 5.3374 | 5.3353 | 5.0449 | 1.6667 | 4.2950 | 3.9353 |
+| 1,024 | 4.4542 | 4.4347 | 4.2045 | 1.5874 | 2.7562 | 2.8177 |
+| 2,048 | 4.9245 | 4.9125 | 4.5711 | 1.6384 | 3.2985 | 3.2386 |
+| 4,096 | 5.1746 | 5.1677 | 4.8107 | 1.6445 | 3.7499 | 3.5570 |
+| 16,384 | 5.3373 | 5.3352 | 5.0449 | 1.6667 | 4.2950 | 3.9353 |
 | 65,536 | 5.5392 | 5.5383 | 5.2197 | 1.7107 | 4.4656 | 3.9747 |
 
 Values are pooled compression ratios across 18 uncapped datasets. The sweep also reports encode and decode throughput and Q1/Q3/Q5 across five full datasets. The Parquet query path preloads metadata and uses Arrow C++ compute. [Sweep report](results/granularity_tradeoff_report.md) · [Figure 11](results/figures/fig11_fullscale_and_file_formats.png)
 
-ElectricityLD M2S-CR bytes at 1,024 / 2,048 / 4,096 / 16,384 / 65,536 rows are 95,267,384 / 80,094,840 / 70,580,368 / 64,531,781 / 59,521,066.
+ElectricityLD M2S-CR bytes at 1,024 / 2,048 / 4,096 / 16,384 / 65,536 rows are 95,266,578 / 80,005,740 / 70,590,899 / 64,534,124 / 59,521,066.
 
-Full Traffic (17,544 × 862) measured 742.33× single-column scan speedup over decoding its stream and 13.48 MiB peak traced Python allocations. [Query and memory report](results/query_memory_report.md)
+Full Traffic (17,544 × 862) measured 306.29× single-column scan speedup over decoding its stream and 13.48 MiB peak traced Python allocations. [Query and memory report](results/query_memory_report.md)
 
 The mean univariate M2S-CR gap to the same-framing fixed oracle was 2.215 bpv in Suite 1 and 2.939 bpv in Suite 2.
 
-The fixed 100-predicate Random Q5 workload covers nine native layouts. Star-ZM beat ALP-ZM on 1/100 hot and 32/100 cold predicates by median latency. [Predicate manifest](results/storage_query_random_q5_manifest.json)
+The fixed 100-predicate Random Q5 workload covers nine native layouts. Star-ZM beat ALP-ZM on 1/100 hot and 45/100 cold predicates by median latency. [Predicate manifest](results/storage_query_random_q5_manifest.json)
 
 At 65,536 rows, M2S-CR achieved 5.5392× pooled CR, and Parquet-Zstd-Dict achieved 4.4656×. Parquet-Zstd-Dict had the higher macro CR at that size. [Granularity report](results/granularity_tradeoff_report.md)
 

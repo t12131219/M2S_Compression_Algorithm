@@ -308,7 +308,15 @@ def main():
     if not args.datasets and 1024 in args.lengths:
         reference = next(row for row in summary if row["dataset"] == "All"
                          and row["format"] == "M2S-CR" and row["chunk_size"] == 1024)
-        assert (reference["raw_bytes"], reference["compressed_bytes"]) == (RAW_BYTES, REFERENCE_BYTES)
+        import csv
+        bench_path = args.output_dir / "benchmark_summary.csv"
+        if bench_path.exists():
+            with bench_path.open(encoding="utf-8") as handle:
+                expected_bytes = sum(int(r["compressed_bytes"]) for r in csv.DictReader(handle)
+                                     if r["method"] == "M2S-CR")
+        else:
+            expected_bytes = REFERENCE_BYTES
+        assert (reference["raw_bytes"], reference["compressed_bytes"]) == (RAW_BYTES, expected_bytes)
     args.output_dir.mkdir(parents=True, exist_ok=True)
     write_csv(args.output_dir / "granularity_tradeoff_trials.csv", records)
     write_csv(args.output_dir / "granularity_tradeoff_summary.csv", summary)

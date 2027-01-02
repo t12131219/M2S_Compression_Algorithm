@@ -10,36 +10,36 @@ M2S uses native C++ over pread or an in-memory stream. Parquet uses a PyArrow Pa
 
 | Rows | Format | Bytes | Macro CR | Pooled CR | Encode MB/s | Decode MB/s |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: |
-| 1,024 | M2S-CR | 170,619,382 | 4.4460 | 4.4556 | 216.17 | 812.48 |
-| 1,024 | M2S-Star-ZM | 171,369,910 | 4.4231 | 4.4361 | 211.08 | 799.10 |
-| 1,024 | M2S-Uni | 180,869,771 | 4.0300 | 4.2031 | 300.81 | 1005.23 |
-| 1,024 | Parquet-BSS-Zstd | 478,893,742 | 2.2356 | 1.5874 | 248.25 | 601.44 |
-| 1,024 | Parquet-Zstd-Dict | 275,817,873 | 2.9732 | 2.7562 | 167.23 | 577.93 |
-| 1,024 | Parquet-Zstd-Plain | 269,798,909 | 2.8886 | 2.8177 | 210.57 | 546.80 |
-| 2,048 | M2S-CR | 154,447,265 | 4.6120 | 4.9221 | 306.77 | 839.52 |
-| 2,048 | M2S-Star-ZM | 154,824,193 | 4.5995 | 4.9102 | 295.22 | 830.24 |
-| 2,048 | M2S-Uni | 166,306,422 | 4.1346 | 4.5711 | 394.58 | 961.23 |
-| 2,048 | Parquet-BSS-Zstd | 464,001,151 | 2.3599 | 1.6384 | 302.93 | 728.90 |
-| 2,048 | Parquet-Zstd-Dict | 230,472,868 | 3.5429 | 3.2985 | 219.60 | 777.42 |
-| 2,048 | Parquet-Zstd-Plain | 234,734,234 | 3.2166 | 3.2386 | 262.28 | 661.01 |
-| 4,096 | M2S-CR | 146,768,320 | 4.5444 | 5.1797 | 367.45 | 761.48 |
-| 4,096 | M2S-Star-ZM | 146,963,768 | 4.5379 | 5.1728 | 362.46 | 734.45 |
-| 4,096 | M2S-Uni | 158,023,419 | 4.0993 | 4.8107 | 417.52 | 802.74 |
-| 4,096 | Parquet-BSS-Zstd | 462,281,384 | 2.3888 | 1.6445 | 387.59 | 846.98 |
-| 4,096 | Parquet-Zstd-Dict | 202,725,729 | 4.0235 | 3.7499 | 277.86 | 931.23 |
-| 4,096 | Parquet-Zstd-Plain | 213,721,748 | 3.4489 | 3.5570 | 305.31 | 724.01 |
-| 16,384 | M2S-CR | 142,431,477 | 4.4278 | 5.3374 | 483.73 | 797.68 |
-| 16,384 | M2S-Star-ZM | 142,487,677 | 4.4256 | 5.3353 | 457.08 | 805.73 |
-| 16,384 | M2S-Uni | 150,688,039 | 4.0598 | 5.0449 | 542.39 | 936.93 |
-| 16,384 | Parquet-BSS-Zstd | 456,116,333 | 2.4508 | 1.6667 | 449.16 | 921.48 |
-| 16,384 | Parquet-Zstd-Dict | 176,999,047 | 4.6430 | 4.2950 | 365.52 | 1165.10 |
-| 16,384 | Parquet-Zstd-Plain | 193,176,933 | 3.7245 | 3.9353 | 354.12 | 815.61 |
-| 65,536 | M2S-CR | 137,241,670 | 4.2963 | 5.5392 | 478.87 | 797.41 |
-| 65,536 | M2S-Star-ZM | 137,264,190 | 4.2951 | 5.5383 | 442.60 | 785.21 |
-| 65,536 | M2S-Uni | 145,641,353 | 3.9319 | 5.2197 | 524.76 | 945.86 |
-| 65,536 | Parquet-BSS-Zstd | 444,386,024 | 2.5158 | 1.7107 | 344.90 | 927.87 |
-| 65,536 | Parquet-Zstd-Dict | 170,236,947 | 4.8590 | 4.4656 | 385.51 | 1279.63 |
-| 65,536 | Parquet-Zstd-Plain | 191,264,447 | 3.7684 | 3.9747 | 350.16 | 833.14 |
+| 1,024 | M2S-CR | 170,671,491 | 4.4523 | 4.4542 | 292.34 | 1508.67 |
+| 1,024 | M2S-Star-ZM | 171,422,019 | 4.4292 | 4.4347 | 283.09 | 1489.25 |
+| 1,024 | M2S-Uni | 180,810,183 | 4.0442 | 4.2045 | 398.18 | 1792.28 |
+| 1,024 | Parquet-BSS-Zstd | 478,893,742 | 2.2356 | 1.5874 | 264.76 | 598.76 |
+| 1,024 | Parquet-Zstd-Dict | 275,817,873 | 2.9732 | 2.7562 | 173.31 | 560.20 |
+| 1,024 | Parquet-Zstd-Plain | 269,798,909 | 2.8886 | 2.8177 | 225.58 | 530.57 |
+| 2,048 | M2S-CR | 154,374,529 | 4.6119 | 4.9245 | 379.42 | 1332.72 |
+| 2,048 | M2S-Star-ZM | 154,751,457 | 4.5993 | 4.9125 | 374.33 | 1414.27 |
+| 2,048 | M2S-Uni | 166,306,422 | 4.1346 | 4.5711 | 431.44 | 1553.90 |
+| 2,048 | Parquet-BSS-Zstd | 464,001,151 | 2.3599 | 1.6384 | 321.46 | 736.57 |
+| 2,048 | Parquet-Zstd-Dict | 230,472,868 | 3.5429 | 3.2985 | 232.36 | 748.61 |
+| 2,048 | Parquet-Zstd-Plain | 234,734,234 | 3.2166 | 3.2386 | 282.37 | 669.40 |
+| 4,096 | M2S-CR | 146,911,310 | 4.5403 | 5.1746 | 446.73 | 1383.06 |
+| 4,096 | M2S-Star-ZM | 147,106,758 | 4.5338 | 5.1677 | 428.88 | 1560.94 |
+| 4,096 | M2S-Uni | 158,023,419 | 4.0993 | 4.8107 | 471.65 | 1523.30 |
+| 4,096 | Parquet-BSS-Zstd | 462,281,384 | 2.3888 | 1.6445 | 410.39 | 817.79 |
+| 4,096 | Parquet-Zstd-Dict | 202,725,729 | 4.0235 | 3.7499 | 305.85 | 997.84 |
+| 4,096 | Parquet-Zstd-Plain | 213,721,748 | 3.4489 | 3.5570 | 317.34 | 732.37 |
+| 16,384 | M2S-CR | 142,433,820 | 4.4278 | 5.3373 | 527.98 | 1491.98 |
+| 16,384 | M2S-Star-ZM | 142,490,020 | 4.4256 | 5.3352 | 500.16 | 1504.63 |
+| 16,384 | M2S-Uni | 150,688,039 | 4.0598 | 5.0449 | 571.39 | 1609.98 |
+| 16,384 | Parquet-BSS-Zstd | 456,116,333 | 2.4508 | 1.6667 | 474.40 | 887.10 |
+| 16,384 | Parquet-Zstd-Dict | 176,999,047 | 4.6430 | 4.2950 | 390.77 | 1110.61 |
+| 16,384 | Parquet-Zstd-Plain | 193,176,933 | 3.7245 | 3.9353 | 379.54 | 875.41 |
+| 65,536 | M2S-CR | 137,241,670 | 4.2963 | 5.5392 | 533.78 | 1383.86 |
+| 65,536 | M2S-Star-ZM | 137,264,190 | 4.2951 | 5.5383 | 510.16 | 1545.13 |
+| 65,536 | M2S-Uni | 145,641,353 | 3.9319 | 5.2197 | 570.72 | 1417.25 |
+| 65,536 | Parquet-BSS-Zstd | 444,386,024 | 2.5158 | 1.7107 | 392.20 | 878.87 |
+| 65,536 | Parquet-Zstd-Dict | 170,236,947 | 4.8590 | 4.4656 | 423.38 | 1275.35 |
+| 65,536 | Parquet-Zstd-Plain | 191,264,447 | 3.7684 | 3.9747 | 374.34 | 855.58 |
 
 M2S-CR at 65,536 rows used the fewest pooled bytes (137,241,670 B, 5.5392×). Parquet-Zstd-Dict at 65,536 rows had the highest equal-weight dataset CR (4.8590×).
 
@@ -51,26 +51,26 @@ Larger chunks now combine whole-chunk residual and adjacent-delta bounds with bl
 
 | Rows | Format | Bytes | CR | MV-A column payloads |
 | ---: | --- | ---: | ---: | ---: |
-| 1,024 | M2S-CR | 95,267,384 | 4.3578 | 0.48% |
-| 1,024 | M2S-Star-ZM | 95,672,904 | 4.3393 | 0.48% |
+| 1,024 | M2S-CR | 95,266,578 | 4.3579 | 0.42% |
+| 1,024 | M2S-Star-ZM | 95,672,098 | 4.3394 | 0.42% |
 | 1,024 | M2S-Uni | 95,066,963 | 4.3670 | 0.00% |
 | 1,024 | Parquet-BSS-Zstd | 254,155,653 | 1.6335 | — |
 | 1,024 | Parquet-Zstd-Dict | 92,475,996 | 4.4894 | — |
 | 1,024 | Parquet-Zstd-Plain | 103,035,743 | 4.0293 | — |
-| 2,048 | M2S-CR | 80,094,840 | 5.1833 | 0.79% |
-| 2,048 | M2S-Star-ZM | 80,299,080 | 5.1701 | 0.79% |
+| 2,048 | M2S-CR | 80,005,740 | 5.1891 | 0.62% |
+| 2,048 | M2S-Star-ZM | 80,209,980 | 5.1759 | 0.62% |
 | 2,048 | M2S-Uni | 79,701,936 | 5.2089 | 0.00% |
 | 2,048 | Parquet-BSS-Zstd | 245,596,930 | 1.6904 | — |
 | 2,048 | Parquet-Zstd-Dict | 68,911,709 | 6.0245 | — |
 | 2,048 | Parquet-Zstd-Plain | 83,663,681 | 4.9622 | — |
-| 4,096 | M2S-CR | 70,580,368 | 5.8821 | 0.31% |
-| 4,096 | M2S-Star-ZM | 70,683,968 | 5.8734 | 0.31% |
+| 4,096 | M2S-CR | 70,590,899 | 5.8812 | 0.25% |
+| 4,096 | M2S-Star-ZM | 70,694,499 | 5.8726 | 0.25% |
 | 4,096 | M2S-Uni | 70,403,884 | 5.8968 | 0.00% |
 | 4,096 | Parquet-BSS-Zstd | 245,684,539 | 1.6898 | — |
 | 4,096 | Parquet-Zstd-Dict | 55,222,654 | 7.5179 | — |
 | 4,096 | Parquet-Zstd-Plain | 72,365,579 | 5.7370 | — |
-| 16,384 | M2S-CR | 64,531,781 | 6.4334 | 0.30% |
-| 16,384 | M2S-Star-ZM | 64,558,421 | 6.4307 | 0.30% |
+| 16,384 | M2S-CR | 64,534,124 | 6.4332 | 0.27% |
+| 16,384 | M2S-Star-ZM | 64,560,764 | 6.4305 | 0.27% |
 | 16,384 | M2S-Uni | 64,360,398 | 6.4505 | 0.00% |
 | 16,384 | Parquet-BSS-Zstd | 241,966,301 | 1.7158 | — |
 | 16,384 | Parquet-Zstd-Dict | 43,981,349 | 9.4394 | — |
@@ -88,48 +88,48 @@ The summary CSV lists all dataset-level medians and Pareto membership over the 1
 
 | Rows | Format | Regime | Q1 ms | Q3 ms | Q5 ms |
 | ---: | --- | --- | ---: | ---: | ---: |
-| 1,024 | M2S-Star-ZM | Cold file | 37.656 | 4.679 | 8.127 |
-| 1,024 | M2S-Star-ZM | In memory | 33.548 | 0.403 | 0.126 |
-| 1,024 | M2S-Star-ZM | Warm file | 34.906 | 0.510 | 0.180 |
-| 1,024 | Parquet-Zstd-Dict | Cold file | 115.256 | 15.546 | 5.465 |
-| 1,024 | Parquet-Zstd-Dict | In memory | 70.307 | 1.472 | 1.192 |
-| 1,024 | Parquet-Zstd-Dict | Warm file | 69.409 | 1.515 | 1.277 |
-| 1,024 | Parquet-Zstd-Plain | Cold file | 147.769 | 15.381 | 6.448 |
-| 1,024 | Parquet-Zstd-Plain | In memory | 74.062 | 1.653 | 1.231 |
-| 1,024 | Parquet-Zstd-Plain | Warm file | 78.858 | 1.771 | 1.285 |
-| 2,048 | M2S-Star-ZM | Cold file | 36.335 | 13.010 | 4.628 |
-| 2,048 | M2S-Star-ZM | In memory | 33.685 | 0.560 | 0.191 |
-| 2,048 | M2S-Star-ZM | Warm file | 34.455 | 0.692 | 0.223 |
-| 2,048 | Parquet-Zstd-Dict | Cold file | 50.354 | 11.376 | 3.293 |
-| 2,048 | Parquet-Zstd-Dict | In memory | 44.334 | 0.958 | 0.923 |
-| 2,048 | Parquet-Zstd-Dict | Warm file | 45.585 | 1.024 | 0.969 |
-| 2,048 | Parquet-Zstd-Plain | Cold file | 61.516 | 12.358 | 4.241 |
-| 2,048 | Parquet-Zstd-Plain | In memory | 58.946 | 1.355 | 0.796 |
-| 2,048 | Parquet-Zstd-Plain | Warm file | 57.282 | 1.392 | 1.045 |
-| 4,096 | M2S-Star-ZM | Cold file | 34.824 | 8.377 | 2.668 |
-| 4,096 | M2S-Star-ZM | In memory | 31.142 | 0.494 | 0.098 |
-| 4,096 | M2S-Star-ZM | Warm file | 31.374 | 0.452 | 0.126 |
-| 4,096 | Parquet-Zstd-Dict | Cold file | 36.581 | 5.703 | 3.361 |
-| 4,096 | Parquet-Zstd-Dict | In memory | 35.995 | 0.675 | 0.480 |
-| 4,096 | Parquet-Zstd-Dict | Warm file | 31.257 | 0.795 | 0.634 |
-| 4,096 | Parquet-Zstd-Plain | Cold file | 52.697 | 6.472 | 3.311 |
-| 4,096 | Parquet-Zstd-Plain | In memory | 46.580 | 1.193 | 0.692 |
-| 4,096 | Parquet-Zstd-Plain | Warm file | 49.643 | 1.217 | 0.708 |
-| 16,384 | M2S-Star-ZM | Cold file | 31.732 | 3.411 | 1.492 |
-| 16,384 | M2S-Star-ZM | In memory | 29.990 | 0.295 | 0.176 |
-| 16,384 | M2S-Star-ZM | Warm file | 29.957 | 0.291 | 0.201 |
-| 16,384 | Parquet-Zstd-Dict | Cold file | 30.731 | 2.391 | 1.360 |
-| 16,384 | Parquet-Zstd-Dict | In memory | 20.368 | 0.610 | 0.333 |
-| 16,384 | Parquet-Zstd-Dict | Warm file | 20.654 | 0.511 | 0.454 |
-| 16,384 | Parquet-Zstd-Plain | Cold file | 50.698 | 2.825 | 1.942 |
-| 16,384 | Parquet-Zstd-Plain | In memory | 40.056 | 1.031 | 0.606 |
-| 16,384 | Parquet-Zstd-Plain | Warm file | 39.446 | 1.004 | 0.657 |
-| 65,536 | M2S-Star-ZM | Cold file | 32.443 | 2.278 | 1.233 |
-| 65,536 | M2S-Star-ZM | In memory | 29.627 | 0.526 | 0.466 |
-| 65,536 | M2S-Star-ZM | Warm file | 31.094 | 0.560 | 0.528 |
-| 65,536 | Parquet-Zstd-Dict | Cold file | 22.249 | 1.947 | 1.079 |
-| 65,536 | Parquet-Zstd-Dict | In memory | 16.239 | 0.522 | 0.344 |
-| 65,536 | Parquet-Zstd-Dict | Warm file | 16.880 | 0.665 | 0.391 |
-| 65,536 | Parquet-Zstd-Plain | Cold file | 46.619 | 2.096 | 1.378 |
-| 65,536 | Parquet-Zstd-Plain | In memory | 38.923 | 0.992 | 0.738 |
-| 65,536 | Parquet-Zstd-Plain | Warm file | 40.869 | 1.147 | 0.816 |
+| 1,024 | M2S-Star-ZM | Cold file | 17.917 | 3.468 | 5.767 |
+| 1,024 | M2S-Star-ZM | In memory | 13.582 | 0.218 | 0.058 |
+| 1,024 | M2S-Star-ZM | Warm file | 16.386 | 0.286 | 0.098 |
+| 1,024 | Parquet-Zstd-Dict | Cold file | 112.049 | 14.791 | 4.776 |
+| 1,024 | Parquet-Zstd-Dict | In memory | 62.441 | 1.419 | 1.204 |
+| 1,024 | Parquet-Zstd-Dict | Warm file | 64.664 | 1.468 | 1.201 |
+| 1,024 | Parquet-Zstd-Plain | Cold file | 134.507 | 13.472 | 5.584 |
+| 1,024 | Parquet-Zstd-Plain | In memory | 68.729 | 1.370 | 1.146 |
+| 1,024 | Parquet-Zstd-Plain | Warm file | 70.589 | 1.536 | 1.216 |
+| 2,048 | M2S-Star-ZM | Cold file | 16.974 | 11.943 | 4.368 |
+| 2,048 | M2S-Star-ZM | In memory | 14.814 | 0.262 | 0.085 |
+| 2,048 | M2S-Star-ZM | Warm file | 15.798 | 0.347 | 0.113 |
+| 2,048 | Parquet-Zstd-Dict | Cold file | 46.982 | 8.814 | 3.479 |
+| 2,048 | Parquet-Zstd-Dict | In memory | 43.332 | 0.831 | 0.653 |
+| 2,048 | Parquet-Zstd-Dict | Warm file | 43.961 | 0.918 | 0.816 |
+| 2,048 | Parquet-Zstd-Plain | Cold file | 58.683 | 10.314 | 4.193 |
+| 2,048 | Parquet-Zstd-Plain | In memory | 55.638 | 1.234 | 0.740 |
+| 2,048 | Parquet-Zstd-Plain | Warm file | 57.511 | 1.283 | 0.809 |
+| 4,096 | M2S-Star-ZM | Cold file | 16.299 | 7.118 | 2.391 |
+| 4,096 | M2S-Star-ZM | In memory | 12.975 | 0.246 | 0.065 |
+| 4,096 | M2S-Star-ZM | Warm file | 14.656 | 0.276 | 0.089 |
+| 4,096 | Parquet-Zstd-Dict | Cold file | 34.962 | 4.681 | 2.686 |
+| 4,096 | Parquet-Zstd-Dict | In memory | 30.808 | 0.585 | 0.410 |
+| 4,096 | Parquet-Zstd-Dict | Warm file | 30.997 | 0.655 | 0.536 |
+| 4,096 | Parquet-Zstd-Plain | Cold file | 50.153 | 5.610 | 2.685 |
+| 4,096 | Parquet-Zstd-Plain | In memory | 46.877 | 1.048 | 0.624 |
+| 4,096 | Parquet-Zstd-Plain | Warm file | 47.055 | 1.146 | 0.625 |
+| 16,384 | M2S-Star-ZM | Cold file | 15.629 | 2.503 | 1.422 |
+| 16,384 | M2S-Star-ZM | In memory | 13.643 | 0.152 | 0.093 |
+| 16,384 | M2S-Star-ZM | Warm file | 14.092 | 0.178 | 0.134 |
+| 16,384 | Parquet-Zstd-Dict | Cold file | 27.361 | 2.007 | 1.117 |
+| 16,384 | Parquet-Zstd-Dict | In memory | 19.892 | 0.439 | 0.252 |
+| 16,384 | Parquet-Zstd-Dict | Warm file | 20.403 | 0.419 | 0.319 |
+| 16,384 | Parquet-Zstd-Plain | Cold file | 47.153 | 2.498 | 1.464 |
+| 16,384 | Parquet-Zstd-Plain | In memory | 38.208 | 0.971 | 0.532 |
+| 16,384 | Parquet-Zstd-Plain | Warm file | 38.934 | 0.963 | 0.544 |
+| 65,536 | M2S-Star-ZM | Cold file | 16.847 | 1.156 | 1.169 |
+| 65,536 | M2S-Star-ZM | In memory | 14.911 | 0.189 | 0.235 |
+| 65,536 | M2S-Star-ZM | Warm file | 16.019 | 0.215 | 0.282 |
+| 65,536 | Parquet-Zstd-Dict | Cold file | 20.757 | 1.271 | 0.974 |
+| 65,536 | Parquet-Zstd-Dict | In memory | 19.087 | 0.480 | 0.282 |
+| 65,536 | Parquet-Zstd-Dict | Warm file | 16.242 | 0.437 | 0.331 |
+| 65,536 | Parquet-Zstd-Plain | Cold file | 45.342 | 1.752 | 1.311 |
+| 65,536 | Parquet-Zstd-Plain | In memory | 39.669 | 0.861 | 0.656 |
+| 65,536 | Parquet-Zstd-Plain | Warm file | 41.226 | 0.926 | 0.740 |
