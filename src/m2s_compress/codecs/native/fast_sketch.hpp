@@ -774,7 +774,6 @@ inline void build_corr_forest_impl(const double* chunk, const U* transposed, siz
     }
 
     const bool use_gemm = (count == sketch_size && cols >= 16);
-    if (use_gemm) ws.unit_f32.resize(cols * sketch_size);
     if (fallback) {
         ws.decimals.resize(cols * count);
         ws.next_decimals.resize(cols * count);
@@ -819,14 +818,6 @@ inline void build_corr_forest_impl(const double* chunk, const U* transposed, siz
             }
         }
         if (!has_unit) std::fill_n(centered, count, 0.0);
-        if (use_gemm) {
-            float* dst_f32 = ws.unit_f32.data() + j * sketch_size;
-            if (has_unit) {
-                for (size_t i = 0; i < sketch_size; ++i) dst_f32[i] = float(centered[i]);
-            } else {
-                std::fill_n(dst_f32, sketch_size, 0.0f);
-            }
-        }
         if (!fallback) continue;
         double fit = features[decimal_fit_rate * cols + j];
         double entropy = features[byte_entropy * cols + j];
@@ -920,6 +911,16 @@ inline void build_corr_forest_impl(const double* chunk, const U* transposed, siz
         if (max_depth == 1) ws.incoming[target].push_back(int32_t(anchor));
     };
     if (use_gemm) {
+        ws.unit_f32.resize(cols * sketch_size);
+        for (size_t j = 0; j < cols; ++j) {
+            float* dst_f32 = ws.unit_f32.data() + j * sketch_size;
+            if (ws.valid[j] == full) {
+                const double* centered = ws.unit.data() + j * count;
+                for (size_t i = 0; i < sketch_size; ++i) dst_f32[i] = float(centered[i]);
+            } else {
+                std::fill_n(dst_f32, sketch_size, 0.0f);
+            }
+        }
         constexpr size_t strip_rows = 32;
         ws.corr_strip.resize(strip_rows * cols);
         const float filter_thresh = float(std::max(0.0, threshold - 1e-4));

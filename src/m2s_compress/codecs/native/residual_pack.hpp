@@ -158,6 +158,43 @@ inline ResidualZstdContexts& residual_zstd_contexts() {
     return contexts;
 }
 
+inline double residual_sketch_entropy_bits(const U* words, size_t n, unsigned lanes, double& repeat_rate) {
+    if (!n) {
+        repeat_rate = 0.0;
+        return 0.0;
+    }
+    constexpr size_t S = 64;
+    const size_t count = std::min(n, S);
+    U samples[S];
+    size_t repeats = 0;
+    for (size_t i = 0; i < count; ++i) {
+        const size_t idx = i * (n / count) + (i * (n % count)) / count;
+        samples[i] = words[idx];
+        if (idx + 1 < n && words[idx] == words[idx + 1]) ++repeats;
+    }
+    repeat_rate = double(repeats) / double(std::max<size_t>(1, count));
+    static const auto count_log = [] {
+        std::array<double, S + 1> terms{};
+        for (size_t i = 1; i < terms.size(); ++i) terms[i] = double(i) * std::log2(double(i));
+        return terms;
+    }();
+    double bits = 0.0;
+    for (unsigned lane = 0; lane < lanes; ++lane) {
+        uint8_t hist[256]{};
+        uint8_t seen[S];
+        size_t distinct = 0;
+        const unsigned shift = 8 * lane;
+        for (size_t i = 0; i < count; ++i) {
+            uint8_t b = uint8_t(samples[i] >> shift);
+            if (!hist[b]++) seen[distinct++] = b;
+        }
+        double total = count_log[count];
+        for (size_t i = 0; i < distinct; ++i) total -= count_log[hist[seen[i]]];
+        bits += std::min(8.0, (total + 0.72 * double(distinct - 1)) / double(count));
+    }
+    return bits;
+}
+
 inline void pack_residuals_with_scratch(BitWriter& out, const I* residuals, size_t n, bool modular,
                                         ResidualEncodeScratch& scratch,
                                         size_t trailing_bits = 0, bool allow_zstd_residual = true) {
@@ -204,6 +241,10 @@ inline void pack_residuals_with_scratch(BitWriter& out, const I* residuals, size
                 }
                 unsigned bits_needed = width(max_zigzag);
                 unsigned lanes = bits_needed <= 8 ? 1 : bits_needed <= 16 ? 2 : bits_needed <= 32 ? 4 : 8;
+                double repeat_rate = 0.0;
+                double est_bits = residual_sketch_entropy_bits(scratch.words.data(), n, lanes, repeat_rate);
+                double est_bytes = est_bits * double(n) / 8.0 + 9.0 + double((trailing_bits + 7) / 8);
+                if (repeat_rate < 0.15 && est_bytes > double(best_bytes) * 1.35) continue;
                 scratch.shuffled.resize(n * lanes);
                 scratch.compressed.resize(api.bound(n * lanes));
                 const U* wptr = scratch.words.data();

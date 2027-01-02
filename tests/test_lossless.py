@@ -1733,3 +1733,62 @@ def test_phase2_gemm_forest_and_persistent_thread_pool():
         _, status = os.waitpid(pid, 0)
         assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
 
+
+def test_phase3_normalized_drift_alp_cache_and_zstd_pregate():
+    rng = np.random.default_rng(3031)
+    # 1. Normalized forest-reuse drift: diff_bitwidth shifts by >0.5 bits across chunks
+    #    (which previously blocked reuse because raw drift > 0.12), while normalized drift << 0.12.
+    rows_per_chunk = 256
+    cols = 40
+    chunks = []
+    for c in range(6):
+        scale = 10000 + c * 4000
+        root = rng.integers(-scale, scale, size=rows_per_chunk)
+        block = np.column_stack(
+            [root / 100.0] + [(root * (1 + (j % 4)) + rng.integers(-2, 3, size=rows_per_chunk)) / 100.0
+                              for j in range(1, cols)]
+        )
+        chunks.append(block)
+    mat = np.vstack(chunks)
+    enc = M2SCompressor(chunk_size=rows_per_chunk)
+    payload = enc.encode(mat)
+    _equal(mat, enc.decode(payload))
+    assert enc.stats["forest_reused_chunks"] >= 3
+    assert enc.stats["forest_rebuilt_chunks"] >= 1
+
+    # 2. Live NativeChunkEngine stateful ALP cache reuse vs reset(), special-word DecimalFOR,
+    #    partial tail, and refresh boundary (32 chunks).
+    from m2s_compress.codecs.native_bridge import NativeChunkEngine
+    col_a = (np.arange(1024, dtype=np.float64) % 101)[:, None]
+    col_b = (np.arange(1024, dtype=np.float64) % 7)[:, None]
+    eng_cfg = (1, 10.0, 0.75, 0.02, 1, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 16)
+    live_eng = NativeChunkEngine(*eng_cfg)
+    live_eng.encode(col_a)
+    warm_b, _ = live_eng.encode(col_b)
+    live_eng.reset()
+    reset_b, _ = live_eng.encode(col_b)
+    fresh_b, _ = NativeChunkEngine(*eng_cfg).encode(col_b)
+    assert reset_b == fresh_b
+    assert warm_b != reset_b  # confirms cached (exp=16, fac=16) was actually reused before reset()
+    # Special words injected into DecimalFOR + partial tail + >32 chunk refresh cycle
+    col_special = col_a.copy()
+    col_special[3, 0] = -0.0
+    col_special[17, 0] = np.nan
+    col_special[29, 0] = np.inf
+    alp_seq = np.vstack([col_a] * 33 + [col_special, col_b[:137]])
+    alp_enc = M2SCompressor(chunk_size=1024, enable_mv=False, enable_router=False, fixed_codec="alp")
+    alp_payload = alp_enc.encode(alp_seq)
+    _equal(alp_seq, alp_enc.decode(alp_payload))
+
+    # 3. Zstd pre-gate on repeating MV-A, noisy MV-A, and consecutive-word MV-B (candidate 3 skipped, mode 4 wins)
+    a = rng.integers(-100000, 100000, size=512) / 100.0
+    rep_noise = np.tile(np.array([0, 0, 1, 1, -1, -1, 2, 2], dtype=np.int64), 64) / 100.0
+    noisy_res = rng.integers(-50000, 50000, size=512) / 100.0
+    _equal(a * 2.0 + rep_noise, decode_mv_a(a, encode_mv_a(a, a * 2.0 + rep_noise)))
+    _equal(a * 2.0 + noisy_res, decode_mv_a(a, encode_mv_a(a, a * 2.0 + noisy_res)))
+    zero_anchor = np.zeros(1024, dtype=np.float64)
+    consec_target = (0x3ff0000000000000 + np.arange(1024, dtype=np.uint64)).view(np.float64)
+    mvb_payload = encode_mv_b(zero_anchor, consec_target)
+    assert len(mvb_payload) < 120  # mode 4 delta+zstd succeeds even when candidate 3 is pre-gated
+    _equal(consec_target, decode_mv_b(zero_anchor, mvb_payload))
+

@@ -46,14 +46,15 @@ inline void decode_lz4_frame(const uint8_t* data, size_t size, uint8_t* out, siz
 inline bool is_lz4(unsigned tag) { return tag == 8 || tag == 10; }
 inline bool is_shuffled(unsigned tag) { return tag >= 9; }
 inline void encode_root(BitWriter& out, unsigned tag, const U* words, size_t n,
-                        std::vector<uint8_t>& scratch) {
+                        std::vector<uint8_t>& scratch, official::AlpColumnCache* alp_cache = nullptr) {
     switch (tag) {
     case 0: return upstream_xor::encode<upstream_xor::Gorilla>(out, words, n);
     case 1: return upstream_xor::encode<upstream_xor::Chimp>(out, words, n);
     case 2: return upstream_xor::encode<upstream_xor::Chimp128>(out, words, n);
     case 3: return upstream_xor::encode<upstream_xor::Patas>(out, words, n);
     case 4: return elf_encode(out, words, n);
-    case 5: return official::encode(out, words, n);
+    case 5: return alp_cache ? official::encode_stateful(out, words, n, *alp_cache)
+                             : official::encode(out, words, n);
     case 6: return fpzip::fpzip_encode(out, words, n);
     }
     const auto* input = reinterpret_cast<const uint8_t*>(words);
@@ -331,6 +332,7 @@ struct NativeChunkEngine {
     std::vector<int32_t> parents, previous;
     std::vector<int8_t> cached_exps;
     std::vector<AnchorScaleCache> scaled;
+    std::vector<official::AlpColumnCache> alp_cache;
     std::vector<uint8_t> frame, scratch;
     BitWriter col_out;
     ResidualEncodeScratch encode_scratch;
@@ -340,6 +342,7 @@ struct NativeChunkEngine {
         require(config.cols < (1u << 31) && config.fixed_tag >= 0 && config.fixed_tag < 12 && config.depth >= 0);
         router.set_bandwidth_mbps(config.bandwidth);
         router.reset(config.cols);
+        alp_cache.resize(config.cols);
     }
     bool should_bypass(const ChunkModeCost::Features& mean) const {
         const double bandwidth = router.bandwidth;
@@ -362,6 +365,7 @@ struct NativeChunkEngine {
         stats = {};
         router = NativeRouter(router.bandwidth, config.e2e, config.mode, config.cache);
         router.reset(config.cols);
+        alp_cache.assign(config.cols, official::AlpColumnCache{});
     }
     void inherit(const NativeChunkEngine& warm) {
         router = warm.router;
@@ -370,6 +374,7 @@ struct NativeChunkEngine {
         last_graph_chunk = warm.last_graph_chunk;
         mv_mode = warm.mv_mode;
         bypass_mode = warm.bypass_mode;
+        alp_cache = warm.alp_cache;
     }
     void encode(const double* input, size_t rows, size_t chunk_index = 0) {
         size_t cols = config.cols;
@@ -406,9 +411,11 @@ struct NativeChunkEngine {
         }
         else if (config.mv && !stats.mv_bypassed) {
             auto graph_start = Clock::now();
+            static constexpr std::array<double, feature_count> norm_scale{1., 15., 1., 1., 64., 8.};
             double drift = 0;
             if (reuse_forest)
-                for (size_t k = 0; k < mean.size(); ++k) drift += std::abs(mean[k] - graph_mean[k]);
+                for (size_t k = 0; k < mean.size(); ++k)
+                    drift += std::abs(mean[k] - graph_mean[k]) / norm_scale[k];
             const bool verify = reuse_forest && last_graph_chunk && last_graph_chunk + 1 == chunk_index &&
                                 chunk_index % 8 != 1 && drift < .12;
             bool reused = false;
@@ -418,7 +425,7 @@ struct NativeChunkEngine {
                                          config.top_k, &reused, graph_ws, cached_exps.data());
             stats.forest_reused_chunks = reused;
             stats.forest_rebuilt_chunks = !reused;
-            graph_mean = mean;
+            if (!reused) graph_mean = mean;
             last_graph_chunk = chunk_index;
             stats.graph_s = elapsed(graph_start);
         }
@@ -474,7 +481,7 @@ struct NativeChunkEngine {
                         stats.route_s += elapsed(start);
                     }
                     start = Clock::now();
-                    encode_root(col_out, tag, words, rows, scratch);
+                    encode_root(col_out, tag, words, rows, scratch, &alp_cache[j]);
                     double seconds = elapsed(start);
                     stats.encode_s += seconds;
                     if (config.routing) {

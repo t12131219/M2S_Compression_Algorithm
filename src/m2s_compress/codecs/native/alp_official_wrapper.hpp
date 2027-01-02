@@ -38,7 +38,9 @@ inline double sample_value(U raw) {
 }
 
 inline bool encode_decimal(BitWriter& out, const U* input, size_t count, State& state,
-                           bool reuse_pair = false, bool limit_exceptions = false) {
+                           bool reuse_pair = false, bool limit_exceptions = false,
+                           size_t max_exceptions = SIZE_MAX, uint16_t* out_exceptions = nullptr,
+                           uint8_t max_bit_width = 64) {
     alignas(32) double values[vector_size];
     const U padding = input[count - 1];
     if (!reuse_pair) {
@@ -67,7 +69,8 @@ inline bool encode_decimal(BitWriter& out, const U* input, size_t count, State& 
             --state.exp;
         }
     }
-    // Check net-scaled magnitude |v| * 10^e * 10^-f <= 2^51 (and intermediate finite)
+    // Check net-scaled magnitude |v| * 10^e * 10^-f <= 2^51 (and intermediate finite).
+    // Note: upstream ALP decode_value / RD rely on the Makefile's -fwrapv and -fno-strict-aliasing.
     const double exp_scale = alp::Constants<double>::EXP_ARR[state.exp];
     const double fac_scale = alp::Constants<double>::FRAC_ARR[state.fac];
     const auto regular = [exp_scale, fac_scale](U raw) {
@@ -107,8 +110,9 @@ inline bool encode_decimal(BitWriter& out, const U* input, size_t count, State& 
         b += extra <= upstream;
     }
 
-    if (limit_exceptions && total * 100 > count * 15) return false;
+    if (limit_exceptions && (total * 100 > count * 15 || total > max_exceptions)) return false;
     Decimal::analyze_ffor(integers, state.bit_width, &state.for_base);
+    if (reuse_pair && state.bit_width > max_bit_width) return false;
     const size_t packed_size = state.bit_width * vector_size / 8;
     if (packed_size + 14 + total * 10 >= count * sizeof(U)) return false;
     const U base = U(state.for_base);
@@ -126,6 +130,7 @@ inline bool encode_decimal(BitWriter& out, const U* input, size_t count, State& 
     out.put_bytes(packed, packed_size);
     out.put_bytes(merged, total * sizeof(uint16_t));
     for (size_t i = 0; i < total; ++i) out.put_bytes(input + merged[i], sizeof(U));
+    if (out_exceptions) *out_exceptions = uint16_t(total);
     return true;
 }
 
@@ -202,6 +207,52 @@ inline void encode(BitWriter& out, const U* input, size_t n) {
         n -= offset;
     }
     if (n) out.put_bytes(input, n * sizeof(U));
+}
+
+struct AlpColumnCache {
+    State decimal{};
+    bool have_pair = false;
+    uint8_t init_bit_width = 64;
+    uint16_t init_exceptions = 0;
+    uint16_t chunks_since_init = 0;
+};
+
+inline void encode_stateful(BitWriter& out, const U* input, size_t n, AlpColumnCache& cache) {
+    constexpr size_t min_tail = alp::config::SAMPLES_PER_VECTOR;
+    if (n < min_tail || n > vector_size) {
+        encode(out, input, n);
+        return;
+    }
+    if (cache.have_pair && ++cache.chunks_since_init >= 32) cache.have_pair = false;
+    uint16_t exc = 0;
+    const size_t exc_budget = std::min<size_t>(n * 2 / 100, size_t(cache.init_exceptions) + 1);
+    const uint8_t bw_budget = cache.init_bit_width;
+    if (cache.have_pair &&
+        encode_decimal(out, input, n, cache.decimal, true, true, exc_budget, &exc, bw_budget)) {
+        return;
+    }
+    double clean[vector_size], sample[alp::config::SAMPLES_PER_VECTOR];
+    for (size_t i = 0; i < vector_size; i += sample_stride)
+        clean[i] = sample_value(input[std::min(i, n - 1)]);
+    cache.decimal = State{};
+    Decimal::init(clean, 0, vector_size, sample, cache.decimal);
+    if (cache.decimal.scheme == alp::Scheme::ALP &&
+        encode_decimal(out, input, n, cache.decimal, false, false, SIZE_MAX, &exc)) {
+        cache.have_pair = (exc * 100 <= n * 2);
+        cache.init_exceptions = exc;
+        cache.init_bit_width = cache.decimal.bit_width;
+        cache.chunks_since_init = 0;
+        return;
+    }
+    cache.have_pair = false;
+    cache.chunks_since_init = 0;
+    if (n * sizeof(U) > 49 * vector_size / 8) {
+        State rd;
+        RD::init(reinterpret_cast<const double*>(input), 0, n, sample, rd);
+        if (encode_rd(out, input, n, rd)) return;
+    }
+    out.put(Raw, 8);
+    out.put_bytes(input, n * sizeof(U));
 }
 
 inline void encode_chunks(BitWriter& out, const U* input, size_t rows, size_t chunk_rows, bool reuse) {
