@@ -1627,3 +1627,109 @@ def test_phase1_mv_a_b_and_elf_avx2_edge_cases():
     np.testing.assert_array_equal(sum_noreuse, expected_sum)
     assert sum_stats_reuse.cols_decoded < sum_stats_noreuse.cols_decoded
 
+
+def test_phase2_gemm_forest_and_persistent_thread_pool():
+    import ctypes
+
+    rng = np.random.default_rng(2027)
+    # 73 columns (exercises 32x32 tiles + non-multiple-of-32/4/2 tails, plus constant and sampled NaN columns)
+    rows = 519
+    cols = 73
+    base = rng.integers(-200000, 200000, size=(rows, 8))
+    mat = np.empty((rows, cols), dtype=np.float64)
+    for j in range(cols):
+        if j in (5, 37, 72):
+            mat[:, j] = 12.34  # constant zero-variance column
+        elif j in (11, 41):
+            mat[:, j] = base[:, j % 8] / 100.0
+            mat[0, j] = np.nan   # row 0 & row 8 are directly sampled in 256-row strided sketch (stride 4)
+            mat[8, j] = np.inf
+        else:
+            mat[:, j] = (base[:, j % 8] * (1 + (j % 5)) + rng.integers(-3, 4, size=rows)) / 100.0
+
+    # 1. Verify build_corr_forest (row-major) matches NativeChunkEngine (transposed + GEMM + lazy decimal)
+    codec = M2SCompressor(chunk_size=256)
+    payload = codec.encode(mat)
+    _equal(mat, codec.decode(payload))
+    qs = NativeQueryStream(payload)
+    parents_engine = qs.chunk_info(0, parents=True)[2]
+    chunk0 = mat[:256]
+    parents_direct = build_correlation_graph(chunk0, features=extract_chunk_features(chunk0))
+    np.testing.assert_array_equal(parents_engine, parents_direct)
+
+    # 2. 49-row exact division regression (49 * (1/49) != 1.0 in IEEE-754, must use best / double(count))
+    for n_rows in (48, 49, 50):
+        alt = np.where(np.arange(n_rows) % 2 == 0, 1000.0, 1063.0)
+        pair = np.column_stack([alt, alt])
+        eng = M2SCompressor(chunk_size=n_rows, corr_threshold=0.9, delta=0.1, enable_fallback=True)
+        p49 = eng.encode(pair)
+        _equal(pair, eng.decode(p49))
+        p_eng = NativeQueryStream(p49).chunk_info(0, parents=True)[2]
+        p_row = build_correlation_graph(pair, features=extract_chunk_features(pair),
+                                        corr_threshold=0.9, delta=0.1, enable_fallback=True)
+        np.testing.assert_array_equal(p_eng, p_row)
+        np.testing.assert_array_equal(p_eng, [-1, -1])
+
+    # 3. Persistent ThreadPool determinism across varying thread counts (1, 2, 4, 8) + QueryStats stability
+    expected_sum, _ = NativeRawColumns(mat, chunk_size=256).sum_cols([0, 5, 11, 36, 72])
+    ref_bytes, ref_cols = None, None
+    for threads in (4, 8, 2, 1, 4):
+        ep, _ = encode_parallel(mat, M2SCompressor(chunk_size=256), threads, warm_start=True)
+        pqs = NativeQueryStream(ep)
+        dec, d_stats = pqs.decode_parallel(threads)
+        _equal(mat, dec)
+        s_out, s_stats = pqs.sum_parallel([0, 5, 11, 36, 72], threads)
+        np.testing.assert_array_equal(s_out, expected_sum)
+        if threads == 1:
+            ref_bytes, ref_cols = d_stats.bytes_read, d_stats.cols_decoded
+    _, d_stats_4 = qs.decode_parallel(4)
+    _, d_stats_1 = qs.decode_parallel(1)
+    assert d_stats_4.bytes_read == d_stats_1.bytes_read
+    assert d_stats_4.cols_decoded == d_stats_1.cols_decoded
+
+    # 4. Floating-point environment propagation across persistent workers (FE_UPWARD -> FE_TONEAREST)
+    libm = ctypes.CDLL("libm.so.6")
+    libm.fegetround.restype = ctypes.c_int
+    libm.fesetround.argtypes = [ctypes.c_int]
+    libm.fesetround.restype = ctypes.c_int
+    FE_UPWARD = 0x800
+    saved_round = libm.fegetround()
+    dec_root = rng.integers(-50000, 50000, size=1024)
+    dec_mat = np.column_stack([dec_root / 100.0] + [(dec_root * (k + 1) + rng.integers(-2, 3, size=1024)) / 100.0 for k in range(7)])
+    dec_mat = np.tile(dec_mat, (4, 1))
+    dec_stream = M2SCompressor(chunk_size=256).encode(dec_mat)
+    dec_qs = NativeQueryStream(dec_stream)
+    raw_qs = NativeRawColumns(dec_mat, chunk_size=256)
+    try:
+        assert libm.fesetround(FE_UPWARD) == 0
+        # Exercise workers under FE_UPWARD (raw sum succeeds; MV-A roundtrip rejects directed rounding cleanly)
+        raw_qs.sum_parallel([0, 1], 4)
+        with pytest.raises(ValueError):
+            dec_qs.decode_parallel(4)
+    finally:
+        libm.fesetround(saved_round)
+    # After restoring FE_TONEAREST, parallel decode & sums MUST remain 100% bit-exact (no stale worker MXCSR)
+    expected_raw_sum, _ = raw_qs.sum_parallel([0, 1], 1)
+    for _ in range(3):
+        out_par, _ = dec_qs.decode_parallel(4)
+        _equal(dec_mat, out_par)
+        sum_par, _ = raw_qs.sum_parallel([0, 1], 4)
+        np.testing.assert_array_equal(sum_par, expected_raw_sum)
+
+    # 5. Single-chunk parallel_dynamic edge case & fork() child non-deadlock check
+    single_chunk = mat[:128]
+    ep1, _ = encode_parallel(single_chunk, M2SCompressor(chunk_size=256), 4, warm_start=False)
+    dec1, _ = NativeQueryStream(ep1).decode_parallel(4)
+    _equal(single_chunk, dec1)
+    if hasattr(os, "fork"):
+        pid = os.fork()
+        if pid == 0:
+            try:
+                child_dec, _ = dec_qs.decode_parallel(4)
+                ok = np.array_equal(dec_mat.view(np.uint64), child_dec.view(np.uint64))
+                os._exit(0 if ok else 2)
+            except BaseException:
+                os._exit(3)
+        _, status = os.waitpid(pid, 0)
+        assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
+

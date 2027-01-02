@@ -3,19 +3,15 @@
 #include <cstdlib>
 
 namespace m2s {
-inline int try_const_rle(const U* input, size_t n, uint8_t** output, size_t* length) {
-    *output = nullptr;
-    *length = 0;
+inline int try_const_rle_into(const U* input, size_t n, std::vector<uint8_t>& out) {
+    out.clear();
     if (!n) return 1;
     size_t first = 1;
     while (first < n && input[first] == input[0]) ++first;
     if (first == n) {
-        auto* data = static_cast<uint8_t*>(std::malloc(9));
-        if (!data) return -1;
-        data[0] = 0;
-        std::memcpy(data + 1, input, 8);
-        *output = data;
-        *length = 9;
+        out.resize(9);
+        out[0] = 0;
+        std::memcpy(out.data() + 1, input, 8);
         return 0;
     }
     if (n < 16) return 1;
@@ -37,19 +33,36 @@ inline int try_const_rle(const U* input, size_t n, uint8_t** output, size_t* len
         }
     };
     if (!scan([&](uint16_t, U) { return ++runs <= limit; })) return 1;
-    auto* data = static_cast<uint8_t*>(std::malloc(1 + 10 * runs));
-    if (!data) return -1;
-    data[0] = 1;
-    uint8_t* position = data + 1;
+    out.resize(1 + 10 * runs);
+    out[0] = 1;
+    uint8_t* position = out.data() + 1;
     scan([&](uint16_t count, U word) {
         std::memcpy(position, &count, 2);
         std::memcpy(position + 2, &word, 8);
         position += 10;
         return true;
     });
-    *output = data;
-    *length = 1 + 10 * runs;
     return 0;
+}
+
+inline int try_const_rle(const U* input, size_t n, uint8_t** output, size_t* length) noexcept {
+    *output = nullptr;
+    *length = 0;
+    try {
+        std::vector<uint8_t> buf;
+        int status = try_const_rle_into(input, n, buf);
+        if (status != 0) return status;
+        auto* data = static_cast<uint8_t*>(std::malloc(buf.size()));
+        if (!data) return -1;
+        std::memcpy(data, buf.data(), buf.size());
+        *output = data;
+        *length = buf.size();
+        return 0;
+    } catch (...) {
+        *output = nullptr;
+        *length = 0;
+        return -1;
+    }
 }
 
 inline void const_rle_decode(const uint8_t* input, size_t length, U* output, size_t n) {

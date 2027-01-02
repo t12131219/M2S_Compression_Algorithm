@@ -1,8 +1,13 @@
 #pragma once
 
 #include "native_chunk_engine.hpp"
+#include <atomic>
+#include <cfenv>
 #include <cmath>
+#include <condition_variable>
 #include <exception>
+#include <mutex>
+#include <pthread.h>
 #include <thread>
 #include <type_traits>
 #include <x86intrin.h>
@@ -396,13 +401,179 @@ void slice(const Index& index, size_t first, size_t end, size_t col, double* out
     }
 }
 
+class ThreadPool {
+    std::mutex call_mutex;
+    std::mutex state_mutex;
+    std::condition_variable work_cv, done_cv;
+    std::vector<std::thread> workers;
+    void (*fn)(void*, int) noexcept = nullptr;
+    void* ctx = nullptr;
+    std::fenv_t caller_fenv{};
+    uint64_t generation = 0;
+    int active_workers = 0;
+    int pending = 0;
+    bool stop = false;
+
+    static thread_local inline bool in_worker = false;
+
+    struct ActiveGuard {
+        ActiveGuard() noexcept { in_worker = true; }
+        ~ActiveGuard() noexcept { in_worker = false; }
+    };
+
+    struct FenvGuard {
+        std::fenv_t saved{};
+        bool restored = false;
+        explicit FenvGuard(const std::fenv_t& target) noexcept {
+            if (std::fegetenv(&saved) == 0) {
+                std::fesetenv(&target);
+                restored = true;
+            }
+        }
+        ~FenvGuard() noexcept {
+            if (restored) std::fesetenv(&saved);
+        }
+    };
+
+    void worker_loop(int id) {
+        uint64_t seen = 0;
+        for (;;) {
+            void (*task_fn)(void*, int) noexcept = nullptr;
+            void* task_ctx = nullptr;
+            std::fenv_t task_fenv{};
+            bool run = false;
+            {
+                std::unique_lock<std::mutex> lock(state_mutex);
+                work_cv.wait(lock, [&] { return stop || generation != seen; });
+                if (stop) return;
+                seen = generation;
+                run = id <= active_workers;
+                if (run) {
+                    task_fn = fn;
+                    task_ctx = ctx;
+                    task_fenv = caller_fenv;
+                }
+            }
+            if (run) {
+                {
+                    ActiveGuard guard;
+                    FenvGuard fenv_guard(task_fenv);
+                    task_fn(task_ctx, id);
+                }
+                std::lock_guard<std::mutex> lock(state_mutex);
+                if (--pending == 0) done_cv.notify_one();
+            }
+        }
+    }
+
+    static inline pthread_mutex_t init_mu = PTHREAD_MUTEX_INITIALIZER;
+    static inline std::atomic<ThreadPool*> pool_ptr{nullptr};
+    static inline bool atfork_registered = false;
+
+    static void fork_prepare() noexcept {
+        pthread_mutex_lock(&init_mu);
+        if (auto* p = pool_ptr.load(std::memory_order_acquire)) p->call_mutex.lock();
+    }
+    static void fork_parent() noexcept {
+        if (auto* p = pool_ptr.load(std::memory_order_acquire)) p->call_mutex.unlock();
+        pthread_mutex_unlock(&init_mu);
+    }
+    static void fork_child() noexcept {
+        // Inherited worker threads do not exist in the child; abandon the dead pool cleanly.
+        pool_ptr.store(nullptr, std::memory_order_relaxed);
+        pthread_mutex_init(&init_mu, nullptr);
+    }
+
+    struct PoolLifetime {
+        ~PoolLifetime() {
+            pthread_mutex_lock(&init_mu);
+            ThreadPool* p = pool_ptr.exchange(nullptr, std::memory_order_acq_rel);
+            pthread_mutex_unlock(&init_mu);
+            delete p;
+        }
+    };
+
+public:
+    ThreadPool() = default;
+    ThreadPool(const ThreadPool&) = delete;
+    ~ThreadPool() {
+        std::lock_guard<std::mutex> api_lock(call_mutex);
+        {
+            std::lock_guard<std::mutex> lock(state_mutex);
+            stop = true;
+            ++generation;
+        }
+        work_cv.notify_all();
+        for (auto& t : workers)
+            if (t.joinable()) t.join();
+    }
+
+    static ThreadPool& instance() {
+        if (auto* p = pool_ptr.load(std::memory_order_acquire)) return *p;
+        pthread_mutex_lock(&init_mu);
+        ThreadPool* p = pool_ptr.load(std::memory_order_relaxed);
+        if (!p) {
+            static PoolLifetime lifetime;
+            (void)lifetime;
+            if (!atfork_registered) {
+                pthread_atfork(fork_prepare, fork_parent, fork_child);
+                atfork_registered = true;
+            }
+            p = new ThreadPool();
+            pool_ptr.store(p, std::memory_order_release);
+        }
+        pthread_mutex_unlock(&init_mu);
+        return *p;
+    }
+
+    template<class Fn>
+    void dispatch(int threads, Fn&& task) {
+        static_assert(noexcept(task(0)), "ThreadPool task must be noexcept");
+        if (threads <= 1 || in_worker) {
+            for (int i = 0; i < threads; ++i) task(i);
+            return;
+        }
+        struct Wrapper {
+            Fn& task;
+            static void invoke(void* p, int id) noexcept { static_cast<Wrapper*>(p)->task(id); }
+        } wrapper{task};
+        std::lock_guard<std::mutex> api_lock(call_mutex);
+        const size_t needed = size_t(threads - 1);
+        while (workers.size() < needed) {
+            int id = int(workers.size()) + 1;
+            workers.emplace_back(&ThreadPool::worker_loop, this, id);
+        }
+        std::fenv_t env{};
+        std::fegetenv(&env);
+        {
+            std::lock_guard<std::mutex> lock(state_mutex);
+            fn = &Wrapper::invoke;
+            ctx = &wrapper;
+            caller_fenv = env;
+            active_workers = threads - 1;
+            pending = threads - 1;
+            ++generation;
+        }
+        work_cv.notify_all();
+        {
+            ActiveGuard guard;
+            wrapper.task(0);
+        }
+        std::unique_lock<std::mutex> lock(state_mutex);
+        done_cv.wait(lock, [&] { return pending == 0; });
+        fn = nullptr;
+        ctx = nullptr;
+    }
+};
+
 template<class Work>
 void parallel(size_t chunks, int threads, Stats& stats, Work work) {
     require(threads >= 1 && threads <= 16);
     Stats local[16];
     std::exception_ptr errors[16];
-    auto worker = [&](size_t i) {
-        size_t first = chunks * i / threads, end = chunks * (i + 1) / threads;
+    auto worker = [&](int i) noexcept {
+        size_t first = chunks * size_t(i) / size_t(threads);
+        size_t end = chunks * size_t(i + 1) / size_t(threads);
         auto start = ticks();
         try { work(first, end, local[i]); }
         catch (...) { errors[i] = std::current_exception(); }
@@ -414,15 +585,46 @@ void parallel(size_t chunks, int threads, Stats& stats, Work work) {
         stats.add(local[0]);
         return;
     }
-    std::vector<std::thread> workers;
-    workers.reserve(threads);
-    try {
-        for (int i = 0; i < threads; ++i) workers.emplace_back(worker, i);
-    } catch (...) {
-        for (auto& thread : workers) thread.join();
-        throw;
+    ThreadPool::instance().dispatch(threads, worker);
+    for (int i = 0; i < threads; ++i) {
+        if (errors[i]) std::rethrow_exception(errors[i]);
+        stats.add(local[i]);
     }
-    for (auto& thread : workers) thread.join();
+}
+
+template<class Work>
+void parallel_dynamic(size_t chunks, int threads, Stats& stats, Work work) {
+    require(threads >= 1 && threads <= 16);
+    if (threads == 1 || chunks <= 1) {
+        parallel(chunks, 1, stats, [&](size_t first, size_t end, Stats& local) {
+            bool done = false;
+            work([&](size_t& a, size_t& b) {
+                if (done || first >= end) return false;
+                done = true;
+                a = first;
+                b = end;
+                return true;
+            }, local);
+        });
+        return;
+    }
+    const size_t batch = std::max<size_t>(1, std::min<size_t>(4, chunks / (size_t(threads) * 4)));
+    std::atomic<size_t> next{0};
+    Stats local[16];
+    std::exception_ptr errors[16];
+    auto worker = [&](int i) noexcept {
+        auto start = ticks();
+        try {
+            work([&](size_t& first, size_t& end) {
+                first = next.fetch_add(batch, std::memory_order_relaxed);
+                if (first >= chunks) return false;
+                end = std::min(chunks, first + batch);
+                return true;
+            }, local[i]);
+        } catch (...) { errors[i] = std::current_exception(); }
+        local[i].cycles = ticks() - start;
+    };
+    ThreadPool::instance().dispatch(threads, worker);
     for (int i = 0; i < threads; ++i) {
         if (errors[i]) std::rethrow_exception(errors[i]);
         stats.add(local[i]);

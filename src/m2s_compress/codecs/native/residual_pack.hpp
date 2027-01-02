@@ -72,6 +72,17 @@ struct ResidualBounds {
     size_t cost(size_t count) const { return 71 + count * bit_width(); }
 };
 
+struct ResidualEncodeScratch {
+    std::vector<I> residuals;
+    std::vector<Patch> patches;
+    std::vector<ResidualBounds> blocks;
+    std::vector<ResidualBounds> deltas;
+    std::vector<U> words;
+    std::vector<uint8_t> shuffled;
+    std::vector<uint8_t> compressed;
+    std::vector<uint8_t> best;
+};
+
 struct ResidualPlan {
     std::array<size_t, 3> costs{};
     ResidualBounds whole;
@@ -147,41 +158,66 @@ inline ResidualZstdContexts& residual_zstd_contexts() {
     return contexts;
 }
 
-inline void pack_residuals(BitWriter& out, const std::vector<I>& residuals, bool modular,
-                           size_t trailing_bits = 0, bool allow_zstd_residual = true) {
-    const size_t n = residuals.size();
-    ResidualPlan plan(residuals.data(), n, modular);
-    unsigned mode = plan.best();
-    if (allow_zstd_residual && n >= 64 && (modular || plan.costs[mode] > 6 * n) && residual_zstd()) {
+inline void pack_residuals_with_scratch(BitWriter& out, const I* residuals, size_t n, bool modular,
+                                        ResidualEncodeScratch& scratch,
+                                        size_t trailing_bits = 0, bool allow_zstd_residual = true) {
+    std::array<size_t, 3> costs{};
+    ResidualBounds whole;
+    scratch.blocks.clear();
+    scratch.deltas.clear();
+    U prev_plan = 0;
+    for (size_t offset = 0; offset < n; offset += residual_block) {
+        ResidualBounds block, delta;
+        size_t count = std::min(residual_block, n - offset);
+        for (size_t i = offset; i < offset + count; ++i) {
+            I word = residuals[i];
+            U raw = modular ? unzigzag(U(word) ^ residual_sign) : U(word);
+            whole.add(word);
+            block.add(word);
+            delta.add(signed_word(zigzag(raw - prev_plan) ^ residual_sign));
+            prev_plan = raw;
+        }
+        costs[1] += block.cost(count);
+        costs[2] += delta.cost(count);
+        scratch.blocks.push_back(block);
+        scratch.deltas.push_back(delta);
+    }
+    costs[0] = whole.cost(n);
+    unsigned mode = unsigned(std::min_element(costs.begin(), costs.end()) - costs.begin());
+    if (allow_zstd_residual && n >= 64 && (modular || costs[mode] > 6 * n) && residual_zstd()) {
         const auto& api = residual_zstd();
         auto& ctx = residual_zstd_contexts().encoder;
         if (!ctx) ctx = api.create_c();
         if (ctx) {
-            std::vector<U> words(n);
-            std::vector<uint8_t> shuffled, compressed, best;
+            scratch.words.resize(n);
+            scratch.best.clear();
             unsigned best_mode = 0, best_lanes = 0;
-            size_t best_bytes = (plan.costs[mode] + trailing_bits + 7) / 8;
+            size_t best_bytes = (costs[mode] + trailing_bits + 7) / 8;
             for (unsigned candidate = 3; candidate <= (modular ? 4u : 3u); ++candidate) {
                 U previous = 0, max_zigzag = 0;
                 for (size_t i = 0; i < n; ++i) {
                     U word = U(residuals[i]);
                     U raw = modular ? unzigzag(word ^ residual_sign) : word;
-                    words[i] = candidate == 4 ? zigzag(raw - previous) : zigzag(raw);
-                    max_zigzag |= words[i];
+                    scratch.words[i] = candidate == 4 ? zigzag(raw - previous) : zigzag(raw);
+                    max_zigzag |= scratch.words[i];
                     previous = raw;
                 }
                 unsigned bits_needed = width(max_zigzag);
                 unsigned lanes = bits_needed <= 8 ? 1 : bits_needed <= 16 ? 2 : bits_needed <= 32 ? 4 : 8;
-                shuffled.resize(n * lanes);
-                compressed.resize(api.bound(n * lanes));
-                for (unsigned lane = 0; lane < lanes; ++lane)
-                    for (size_t i = 0; i < n; ++i)
-                        shuffled[lane * n + i] = uint8_t(words[i] >> (8 * lane));
-                size_t size = api.compress(ctx, compressed.data(), compressed.size(),
-                                           shuffled.data(), shuffled.size(), 3);
+                scratch.shuffled.resize(n * lanes);
+                scratch.compressed.resize(api.bound(n * lanes));
+                const U* wptr = scratch.words.data();
+                uint8_t* shuf = scratch.shuffled.data();
+                for (unsigned lane = 0; lane < lanes; ++lane) {
+                    uint8_t* dst = shuf + lane * n;
+                    const unsigned shift = 8 * lane;
+                    for (size_t i = 0; i < n; ++i) dst[i] = uint8_t(wptr[i] >> shift);
+                }
+                size_t size = api.compress(ctx, scratch.compressed.data(), scratch.compressed.size(),
+                                           shuf, scratch.shuffled.size(), 3);
                 size_t bytes = size + 9 + (trailing_bits + 7) / 8;
                 if (!api.is_error(size) && bytes < best_bytes) {
-                    best.assign(compressed.begin(), compressed.begin() + size);
+                    scratch.best.assign(scratch.compressed.begin(), scratch.compressed.begin() + size);
                     best_bytes = bytes;
                     best_mode = candidate;
                     best_lanes = lanes;
@@ -190,20 +226,20 @@ inline void pack_residuals(BitWriter& out, const std::vector<I>& residuals, bool
             if (best_mode) {
                 out.put(best_mode, 8);
                 out.put(best_lanes, 8);
-                out.put(best.size(), 64);
-                out.put_bytes(best.data(), best.size());
+                out.put(scratch.best.size(), 64);
+                out.put_bytes(scratch.best.data(), scratch.best.size());
                 return;
             }
         }
     }
 
-    out.data.reserve(out.data.size() + (plan.costs[mode] + trailing_bits + 7) / 8 + 16);
+    out.data.reserve(out.data.size() + (costs[mode] + trailing_bits + 7) / 8 + 16);
     out.put(mode, 8);
     U previous = 0;
     size_t block_size = mode ? residual_block : n;
     for (size_t offset = 0; offset < n; offset += block_size) {
         size_t block = offset / block_size;
-        const auto& bounds = mode == 0 ? plan.whole : mode == 1 ? plan.blocks[block] : plan.deltas[block];
+        const auto& bounds = mode == 0 ? whole : mode == 1 ? scratch.blocks[block] : scratch.deltas[block];
         U base = U(bounds.low);
         unsigned w = bounds.bit_width();
         out.put(base, 64);
@@ -218,6 +254,13 @@ inline void pack_residuals(BitWriter& out, const std::vector<I>& residuals, bool
             return word - base;
         });
     }
+}
+
+inline void pack_residuals(BitWriter& out, const std::vector<I>& residuals, bool modular,
+                           size_t trailing_bits = 0, bool allow_zstd_residual = true) {
+    ResidualEncodeScratch scratch;
+    pack_residuals_with_scratch(out, residuals.data(), residuals.size(), modular,
+                                scratch, trailing_bits, allow_zstd_residual);
 }
 
 inline void unpack_residuals_into(BitReader& in, size_t n, bool modular, ResidualDecodeScratch& scratch) {

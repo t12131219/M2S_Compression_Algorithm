@@ -3,7 +3,7 @@ ALP_DIR := ../../../../third_party/ALP
 FPZIP_DIR := ../../../../third_party/fpzip
 FPZIP_BUILD := .fpzip_build
 CPPFLAGS := -I$(ALP_DIR)/include -I$(ALP_DIR)/publication/source_code/include -I$(FPZIP_BUILD)
-CXXFLAGS := -O3 -mavx2 -mfma -std=c++17 -fPIC -fno-fast-math -ffp-contract=off -fno-strict-aliasing -fwrapv -pthread
+CXXFLAGS := -O3 -mavx2 -mfma -std=c++17 -fPIC -flto -fno-semantic-interposition -fno-fast-math -ffp-contract=off -fno-strict-aliasing -fwrapv -pthread
 ALP_SOURCES := $(wildcard $(ALP_DIR)/src/*.cpp)
 ALP_OBJECTS := $(patsubst $(ALP_DIR)/src/%.cpp,.alp_%.o,$(ALP_SOURCES))
 ALP_HEADERS := $(shell find $(ALP_DIR)/include $(ALP_DIR)/publication/source_code/include -name '*.hpp')

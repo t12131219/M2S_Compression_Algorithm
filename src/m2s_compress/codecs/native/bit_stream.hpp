@@ -43,6 +43,10 @@ class BitWriter {
     unsigned used = 0;
 public:
     std::vector<uint8_t> data;
+    void reset() {
+        used = 0;
+        data.clear();
+    }
     void put_bytes(const void* source, size_t count) {
         require(!used);
         const auto* bytes = static_cast<const uint8_t*>(source);

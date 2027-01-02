@@ -29,6 +29,84 @@ inline bool sketch_scaled(U raw, unsigned e, I& integer) {
     return true;
 }
 
+inline void extract_chunk_features_transposed(const U* transposed, size_t rows, size_t cols, double* out) {
+    const size_t count = std::min(rows, sketch_size);
+    if (!cols) return;
+    const size_t pair_count = rows ? std::min(rows - 1, sketch_size) : 0;
+    std::array<double, 8 * sketch_size + 1> entropy_terms;
+    entropy_terms[0] = 0;
+    for (size_t hits = 1; hits <= 8 * count; ++hits) {
+        double p = hits / (8. * count);
+        entropy_terms[hits] = p * std::log2(p);
+    }
+    size_t row_idx[sketch_size], pair_idx[sketch_size];
+    for (size_t i = 0; i < count; ++i) row_idx[i] = sketch_row(i, rows, count);
+    if (pair_count) {
+        const size_t span = rows - 1;
+        for (size_t i = 0; i < pair_count; ++i)
+            pair_idx[i] = i * (span / pair_count) + (i * (span % pair_count) + span / 2) / pair_count;
+    }
+    const double pairs = std::max(size_t(1), pair_count);
+    for (size_t j = 0; j < cols; ++j) {
+        const U* col = transposed + j * rows;
+        U samples[sketch_size];
+        unsigned counts[256]{};
+        for (size_t i = 0; i < count; ++i) {
+            U w = col[row_idx[i]];
+            samples[i] = w;
+            for (unsigned byte = 0; byte < 64; byte += 8)
+                ++counts[(w >> byte) & 255];
+        }
+
+        size_t best = 0;
+        unsigned exponent = 0;
+        for (unsigned e = 0; e < 16 && best < count; ++e) {
+            size_t hits = 0;
+            for (size_t i = 0; i < count; ++i) {
+                I integer;
+                hits += sketch_scaled(samples[i], e, integer);
+            }
+            if (hits > best) { best = hits; exponent = e; }
+        }
+
+        size_t repeats = 0, zeros = 0;
+        U raw_diff = 0;
+        unsigned decimal_diff = 0;
+        bool decimal_pairs = best == count;
+        for (size_t i = 0; i < pair_count; ++i) {
+            const size_t k = pair_idx[i];
+            U a = col[k], b = col[k + 1], pair = a ^ b;
+            repeats += pair == 0;
+            zeros += leading(pair);
+            raw_diff = std::max(raw_diff, zigzag(ordered(b) - ordered(a)));
+            if (decimal_pairs && pair) {
+                I x, y;
+                decimal_pairs = sketch_scaled(a, exponent, x) && sketch_scaled(b, exponent, y);
+                if (decimal_pairs) {
+                    U magnitude = y >= x ? U(y) - U(x) : U(x) - U(y);
+                    decimal_diff = std::max(decimal_diff, magnitude ? std::min(64u, width(magnitude) + 1) : 0);
+                }
+            } else if (decimal_pairs) {
+                I integer;
+                decimal_pairs = sketch_scaled(a, exponent, integer);
+            }
+        }
+        unsigned diff = decimal_pairs ? decimal_diff : width(raw_diff);
+        double entropy[4]{};
+        for (size_t i = 0; i < 256; i += 4)
+            for (size_t lane = 0; lane < 4; ++lane)
+                entropy[lane] += entropy_terms[counts[i + lane]];
+        double* column = out + j;
+        column[decimal_fit_rate * cols] = best / double(std::max(size_t(1), count));
+        column[decimal_exp * cols] = exponent;
+        column[repeat_rate * cols] = repeats / pairs;
+        column[xor_lz_ratio * cols] = zeros / (64. * pairs);
+        column[diff_bitwidth * cols] = diff;
+        column[byte_entropy * cols] = count
+            ? -((entropy[0] + entropy[1]) + (entropy[2] + entropy[3])) : 0.;
+    }
+}
+
 inline void extract_chunk_features(const double* chunk, size_t rows, size_t cols, double* out) {
     const size_t count = std::min(rows, sketch_size);
     if (!cols) return;
@@ -208,11 +286,105 @@ inline double shuffled_sketch_bits(const U* words, size_t count) {
     return bits;
 }
 
+inline void scale_words_avx2(const U* words, size_t n, unsigned exponent, DecimalPoint* dst, ResidualBounds* range = nullptr) {
+    const __m256d factor = _mm256_set1_pd(powers[exponent]);
+    const __m256d sign_mask = _mm256_set1_pd(-0.);
+    const __m256d half = _mm256_set1_pd(.5);
+    const __m256d high_bound = _mm256_set1_pd(0x1p63);
+    const __m256d low_bound = _mm256_set1_pd(-0x1p63);
+    const __m256d one_d = _mm256_set1_pd(1.);
+    const __m256i exp_mask = _mm256_set1_epi64x(0x7ff0000000000000LL);
+    const __m256i zero = _mm256_setzero_si256();
+    const __m256i one = _mm256_set1_epi64x(-1);
+    size_t i = 0;
+    for (; i + 4 <= n; i += 4) {
+        __m256i w = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(words + i));
+        __m256i exp = _mm256_and_si256(w, exp_mask);
+        __m256i invalid = _mm256_or_si256(_mm256_cmpeq_epi64(exp, zero), _mm256_cmpeq_epi64(exp, exp_mask));
+        __m256i valid = _mm256_or_si256(_mm256_andnot_si256(invalid, one), _mm256_cmpeq_epi64(w, zero));
+        __m256d raw0 = _mm256_castsi256_pd(_mm256_and_si256(w, valid));
+        __m256d in_range = _mm256_cmp_pd(_mm256_andnot_pd(sign_mask, raw0), high_bound, _CMP_LE_OQ);
+        __m256d valid_d = _mm256_and_pd(_mm256_castsi256_pd(valid), in_range);
+        __m256d raw = _mm256_and_pd(raw0, in_range);
+        __m256d sc = _mm256_mul_pd(raw, factor);
+        __m256d trunc = _mm256_round_pd(sc, _MM_FROUND_TO_ZERO | _MM_FROUND_NO_EXC);
+        __m256d frac = _mm256_andnot_pd(sign_mask, _mm256_sub_pd(sc, trunc));
+        __m256d up = _mm256_cmp_pd(frac, half, _CMP_GE_OQ);
+        __m256d inc = _mm256_or_pd(_mm256_and_pd(sc, sign_mask), one_d);
+        __m256d rounded = _mm256_add_pd(trunc, _mm256_and_pd(inc, up));
+        __m256d lo = _mm256_cmp_pd(rounded, low_bound, _CMP_GE_OQ);
+        __m256d hi = _mm256_cmp_pd(rounded, high_bound, _CMP_LT_OQ);
+        __m256d rt = _mm256_cmp_pd(raw, _mm256_div_pd(rounded, factor), _CMP_EQ_OQ);
+        int mask = _mm256_movemask_pd(_mm256_and_pd(valid_d, _mm256_and_pd(rt, _mm256_and_pd(lo, hi))));
+        alignas(32) double lanes[4];
+        _mm256_store_pd(lanes, rounded);
+        for (unsigned lane = 0; lane < 4; ++lane) {
+            if ((mask >> lane) & 1) {
+                I iv = I(lanes[lane]);
+                dst[i + lane] = {iv, true};
+                if (range) range->add(iv);
+            } else {
+                dst[i + lane] = {0, false};
+            }
+        }
+    }
+    for (; i < n; ++i) {
+        dst[i] = decimal_point(words[i], exponent);
+        if (range && dst[i].valid) range->add(dst[i].integer);
+    }
+}
+
+inline unsigned decimal_scale_fast(const U* data, size_t count) {
+    size_t best = 0;
+    unsigned exponent = 0;
+    const __m256d sign_mask = _mm256_set1_pd(-0.);
+    const __m256d half = _mm256_set1_pd(.5);
+    const __m256d high_bound = _mm256_set1_pd(0x1p63);
+    const __m256d low_bound = _mm256_set1_pd(-0x1p63);
+    const __m256d one_d = _mm256_set1_pd(1.);
+    const __m256i exp_mask = _mm256_set1_epi64x(0x7ff0000000000000LL);
+    const __m256i zero = _mm256_setzero_si256();
+    const __m256i one = _mm256_set1_epi64x(-1);
+    for (unsigned e = 0; e <= 15; ++e) {
+        const __m256d factor = _mm256_set1_pd(powers[e]);
+        size_t hits = 0, j = 0;
+        for (; j + 4 <= count; j += 4) {
+            __m256i w = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(data + j));
+            __m256i exp = _mm256_and_si256(w, exp_mask);
+            __m256i invalid = _mm256_or_si256(_mm256_cmpeq_epi64(exp, zero), _mm256_cmpeq_epi64(exp, exp_mask));
+            __m256i valid = _mm256_or_si256(_mm256_andnot_si256(invalid, one), _mm256_cmpeq_epi64(w, zero));
+            __m256d raw0 = _mm256_castsi256_pd(_mm256_and_si256(w, valid));
+            __m256d in_range = _mm256_cmp_pd(_mm256_andnot_pd(sign_mask, raw0), high_bound, _CMP_LE_OQ);
+            __m256d valid_d = _mm256_and_pd(_mm256_castsi256_pd(valid), in_range);
+            __m256d raw = _mm256_and_pd(raw0, in_range);
+            __m256d sc = _mm256_mul_pd(raw, factor);
+            __m256d trunc = _mm256_round_pd(sc, _MM_FROUND_TO_ZERO | _MM_FROUND_NO_EXC);
+            __m256d frac = _mm256_andnot_pd(sign_mask, _mm256_sub_pd(sc, trunc));
+            __m256d up = _mm256_cmp_pd(frac, half, _CMP_GE_OQ);
+            __m256d inc = _mm256_or_pd(_mm256_and_pd(sc, sign_mask), one_d);
+            __m256d rounded = _mm256_add_pd(trunc, _mm256_and_pd(inc, up));
+            __m256d lo = _mm256_cmp_pd(rounded, low_bound, _CMP_GE_OQ);
+            __m256d hi = _mm256_cmp_pd(rounded, high_bound, _CMP_LT_OQ);
+            __m256d rt = _mm256_cmp_pd(raw, _mm256_div_pd(rounded, factor), _CMP_EQ_OQ);
+            int mask = _mm256_movemask_pd(_mm256_and_pd(valid_d, _mm256_and_pd(rt, _mm256_and_pd(lo, hi))));
+            hits += size_t(__builtin_popcount(unsigned(mask)));
+        }
+        for (; j < count; ++j) {
+            I integer;
+            hits += scaled(data[j], e, 0, integer);
+        }
+        if (hits > best) { best = hits; exponent = e; }
+        if (hits == count) break;
+    }
+    return exponent;
+}
+
 inline double residual_sketch_cost(const U* anchor, const U* target,
                                    const U* anchor_next, const U* target_next,
                                    const DecimalPoint* x, const DecimalPoint* y,
                                    const DecimalPoint* x_next, const DecimalPoint* y_next,
-                                   size_t count, size_t rows, bool allow_zstd_residual) {
+                                   size_t count, size_t rows, bool allow_zstd_residual,
+                                   const size_t* row_idx = nullptr) {
     bool decimal = x && y;
     IntegerModel integer_model{};
     FloatModel float_model{};
@@ -255,8 +427,9 @@ inline double residual_sketch_cost(const U* anchor, const U* target,
         } else {
             word = mv_b_residual(float_model, anchor[i], target[i]);
         }
-        size_t row = sketch_row(i, rows, count);
-        size_t start = row / residual_block * residual_block;
+        static_assert((residual_block & (residual_block - 1)) == 0, "residual_block must be a power of two");
+        size_t row = row_idx ? row_idx[i] : sketch_row(i, rows, count);
+        size_t start = row & ~(residual_block - 1);
         if (start != block_start) {
             finish_block();
             block_start = start;
@@ -270,7 +443,7 @@ inline double residual_sketch_cost(const U* anchor, const U* target,
             deltas.add(signed_word(zigzag(raw(word)) ^ sign));
             ++delta_block_samples;
         }
-        const bool same_block = (row + 1) / residual_block == row / residual_block;
+        const bool same_block = ((row + 1) & ~(residual_block - 1)) == start;
         if (row + 1 < rows && (!legacy_granularity || shuffle || same_block)) {
             I next;
             if (decimal) {
@@ -450,58 +623,208 @@ inline void build_deep_forest(const std::vector<std::vector<SketchEdge>>& target
     else build_bounded_forest(targets, max_depth, previous, parents);
 }
 
-inline void build_corr_forest(const double* chunk, size_t rows, size_t cols,
-                              double threshold, double delta, bool fallback,
-                              const int32_t* previous, const double* features, int32_t* parents,
-                              int max_depth, bool allow_zstd_residual = true,
-                              bool reuse_forest = false, size_t top_k = neighbor_limit,
-                              bool* reused = nullptr) {
+struct GraphWorkspace {
+    std::vector<U> sketch, adjacent, valid;
+    std::vector<double> normalized, unit, baselines;
+    std::vector<float> unit_f32, corr_strip;
+    std::vector<DecimalPoint> decimals, next_decimals;
+    std::vector<const DecimalPoint*> decimal_columns, next_columns;
+    std::vector<uint8_t> decimal_ready;
+    std::vector<std::vector<SketchEdge>> targets;
+    std::vector<std::vector<int32_t>> incoming;
+    std::vector<BestNeighbors> candidates;
+};
+
+inline __m128 hsum4_ps(__m256 c0, __m256 c1, __m256 c2, __m256 c3) {
+    __m256 t0 = _mm256_hadd_ps(c0, c1);
+    __m256 t1 = _mm256_hadd_ps(c2, c3);
+    __m256 t2 = _mm256_hadd_ps(t0, t1);
+    return _mm_add_ps(_mm256_castps256_ps128(t2), _mm256_extractf128_ps(t2, 1));
+}
+
+inline float dot64_f32(const float* a, const float* b) {
+    __m256 s0 = _mm256_setzero_ps(), s1 = _mm256_setzero_ps();
+    for (size_t k = 0; k < 64; k += 16) {
+        s0 = _mm256_fmadd_ps(_mm256_loadu_ps(a + k), _mm256_loadu_ps(b + k), s0);
+        s1 = _mm256_fmadd_ps(_mm256_loadu_ps(a + k + 8), _mm256_loadu_ps(b + k + 8), s1);
+    }
+    __m256 s = _mm256_add_ps(s0, s1);
+    __m128 lo = _mm_add_ps(_mm256_castps256_ps128(s), _mm256_extractf128_ps(s, 1));
+    lo = _mm_hadd_ps(lo, lo);
+    lo = _mm_hadd_ps(lo, lo);
+    return _mm_cvtss_f32(lo);
+}
+
+inline void gemm_strip_f32(const float* unit_f32, size_t cols, size_t bi, size_t i_end, float* strip) {
+    constexpr size_t tile = 32;
+    for (size_t bj = bi; bj < cols; bj += tile) {
+        const size_t j_end = std::min(cols, bj + tile);
+        size_t ii = bi;
+        for (; ii + 2 <= i_end; ii += 2) {
+            const float* a0 = unit_f32 + ii * sketch_size;
+            const float* a1 = a0 + sketch_size;
+            float* out0 = strip + (ii - bi) * cols;
+            float* out1 = out0 + cols;
+            size_t jj = bj;
+            for (; jj + 4 <= j_end; jj += 4) {
+                const float* b0 = unit_f32 + jj * sketch_size;
+                const float* b1 = b0 + sketch_size;
+                const float* b2 = b1 + sketch_size;
+                const float* b3 = b2 + sketch_size;
+                __m256 c00 = _mm256_setzero_ps(), c01 = _mm256_setzero_ps();
+                __m256 c02 = _mm256_setzero_ps(), c03 = _mm256_setzero_ps();
+                __m256 c10 = _mm256_setzero_ps(), c11 = _mm256_setzero_ps();
+                __m256 c12 = _mm256_setzero_ps(), c13 = _mm256_setzero_ps();
+                for (size_t k = 0; k < sketch_size; k += 8) {
+                    __m256 va0 = _mm256_loadu_ps(a0 + k);
+                    __m256 va1 = _mm256_loadu_ps(a1 + k);
+                    __m256 vb0 = _mm256_loadu_ps(b0 + k);
+                    c00 = _mm256_fmadd_ps(va0, vb0, c00);
+                    c10 = _mm256_fmadd_ps(va1, vb0, c10);
+                    __m256 vb1 = _mm256_loadu_ps(b1 + k);
+                    c01 = _mm256_fmadd_ps(va0, vb1, c01);
+                    c11 = _mm256_fmadd_ps(va1, vb1, c11);
+                    __m256 vb2 = _mm256_loadu_ps(b2 + k);
+                    c02 = _mm256_fmadd_ps(va0, vb2, c02);
+                    c12 = _mm256_fmadd_ps(va1, vb2, c12);
+                    __m256 vb3 = _mm256_loadu_ps(b3 + k);
+                    c03 = _mm256_fmadd_ps(va0, vb3, c03);
+                    c13 = _mm256_fmadd_ps(va1, vb3, c13);
+                }
+                _mm_storeu_ps(out0 + jj, hsum4_ps(c00, c01, c02, c03));
+                _mm_storeu_ps(out1 + jj, hsum4_ps(c10, c11, c12, c13));
+            }
+            for (; jj < j_end; ++jj) {
+                const float* b = unit_f32 + jj * sketch_size;
+                out0[jj] = dot64_f32(a0, b);
+                out1[jj] = dot64_f32(a1, b);
+            }
+        }
+        for (; ii < i_end; ++ii) {
+            const float* a0 = unit_f32 + ii * sketch_size;
+            float* out0 = strip + (ii - bi) * cols;
+            size_t jj = bj;
+            for (; jj + 4 <= j_end; jj += 4) {
+                const float* b0 = unit_f32 + jj * sketch_size;
+                const float* b1 = b0 + sketch_size;
+                const float* b2 = b1 + sketch_size;
+                const float* b3 = b2 + sketch_size;
+                __m256 c0 = _mm256_setzero_ps(), c1 = _mm256_setzero_ps();
+                __m256 c2 = _mm256_setzero_ps(), c3 = _mm256_setzero_ps();
+                for (size_t k = 0; k < sketch_size; k += 8) {
+                    __m256 va = _mm256_loadu_ps(a0 + k);
+                    c0 = _mm256_fmadd_ps(va, _mm256_loadu_ps(b0 + k), c0);
+                    c1 = _mm256_fmadd_ps(va, _mm256_loadu_ps(b1 + k), c1);
+                    c2 = _mm256_fmadd_ps(va, _mm256_loadu_ps(b2 + k), c2);
+                    c3 = _mm256_fmadd_ps(va, _mm256_loadu_ps(b3 + k), c3);
+                }
+                _mm_storeu_ps(out0 + jj, hsum4_ps(c0, c1, c2, c3));
+            }
+            for (; jj < j_end; ++jj) out0[jj] = dot64_f32(a0, unit_f32 + jj * sketch_size);
+        }
+    }
+}
+
+inline void build_corr_forest_impl(const double* chunk, const U* transposed, size_t rows, size_t cols,
+                                   double threshold, double delta, bool fallback,
+                                   const int32_t* previous, const double* features, int32_t* parents,
+                                   int max_depth, bool allow_zstd_residual, bool reuse_forest,
+                                   size_t top_k, bool* reused, GraphWorkspace& ws,
+                                   int8_t* out_exps = nullptr) {
     if (reused) *reused = false;
     if (!cols) return;
     std::fill_n(parents, cols, -1);
+    if (out_exps) std::fill_n(out_exps, cols, int8_t(-1));
     if (rows < 2 || cols < 2) return;
     allow_zstd_residual = allow_zstd_residual && rows >= 64 && bool(residual_zstd());
     const size_t count = std::min(rows, sketch_size);
     const U full = mask(count);
-    std::vector<U> sketch(cols * count), adjacent(fallback ? cols * count : 0), valid(cols);
-    std::vector<double> normalized(cols * count), unit(cols * count);
-    for (size_t i = 0; i < count; ++i) {
-        size_t k = sketch_row(i, rows, count);
-        const double* row = chunk + k * cols;
+    ws.sketch.resize(cols * count);
+    if (fallback) ws.adjacent.resize(cols * count);
+    ws.valid.assign(cols, 0);
+    ws.normalized.resize(cols * count);
+    ws.unit.resize(cols * count);
+
+    size_t row_idx[sketch_size];
+    for (size_t i = 0; i < count; ++i) row_idx[i] = sketch_row(i, rows, count);
+    if (transposed) {
         for (size_t j = 0; j < cols; ++j) {
-            sketch[j * count + i] = bits(row[j]);
-            if (fallback) adjacent[j * count + i] = bits(row[(k + 1 < rows ? cols : 0) + j]);
+            const U* col = transposed + j * rows;
+            U* sk = ws.sketch.data() + j * count;
+            if (fallback) {
+                U* adj = ws.adjacent.data() + j * count;
+                for (size_t i = 0; i < count; ++i) {
+                    const size_t k = row_idx[i];
+                    sk[i] = col[k];
+                    adj[i] = col[k + 1 < rows ? k + 1 : k];
+                }
+            } else {
+                for (size_t i = 0; i < count; ++i) sk[i] = col[row_idx[i]];
+            }
+        }
+    } else {
+        for (size_t i = 0; i < count; ++i) {
+            size_t k = row_idx[i];
+            const double* row = chunk + k * cols;
+            for (size_t j = 0; j < cols; ++j) {
+                ws.sketch[j * count + i] = bits(row[j]);
+                if (fallback) ws.adjacent[j * count + i] = bits(row[(k + 1 < rows ? cols : 0) + j]);
+            }
         }
     }
-    std::vector<DecimalPoint> decimals(fallback ? cols * count : 0);
-    std::vector<DecimalPoint> next_decimals(decimals.size());
-    std::vector<const DecimalPoint*> decimal_columns(cols, nullptr), next_columns(cols, nullptr);
-    std::vector<double> baselines(cols);
+
+    const bool use_gemm = (count == sketch_size && cols >= 16);
+    if (use_gemm) ws.unit_f32.resize(cols * sketch_size);
+    if (fallback) {
+        ws.decimals.resize(cols * count);
+        ws.next_decimals.resize(cols * count);
+    }
+    ws.decimal_columns.assign(cols, nullptr);
+    ws.next_columns.assign(cols, nullptr);
+    ws.decimal_ready.assign(cols, 0);
+    ws.baselines.assign(cols, 0.0);
+
     for (size_t j = 0; j < cols; ++j) {
-        const U* raw = sketch.data() + j * count;
-        double* scaled_values = normalized.data() + j * count;
-        double* centered = unit.data() + j * count;
+        const U* raw = ws.sketch.data() + j * count;
+        double* scaled_values = ws.normalized.data() + j * count;
+        double* centered = ws.unit.data() + j * count;
         double scale = 0;
+        U vmask = 0;
         for (size_t i = 0; i < count; ++i) {
             double v = value(raw[i]);
             if (std::isfinite(v)) {
-                valid[j] |= U(1) << i;
+                vmask |= U(1) << i;
                 scale = std::max(scale, std::abs(v));
                 scaled_values[i] = v;
+            } else {
+                scaled_values[i] = 0.0;
             }
         }
+        ws.valid[j] = vmask;
+        bool has_unit = false;
         if (scale > 0) {
             double mean = 0;
             for (size_t i = 0; i < count; ++i) {
                 scaled_values[i] /= scale;
                 mean += scaled_values[i];
             }
-            if (valid[j] == full) {
+            if (vmask == full) {
                 mean /= count;
                 for (size_t i = 0; i < count; ++i) centered[i] = scaled_values[i] - mean;
                 double norm = std::sqrt(sketch_dot(centered, centered, count));
-                if (norm > 0)
+                if (norm > 0) {
                     for (size_t i = 0; i < count; ++i) centered[i] /= norm;
+                    has_unit = true;
+                }
+            }
+        }
+        if (!has_unit) std::fill_n(centered, count, 0.0);
+        if (use_gemm) {
+            float* dst_f32 = ws.unit_f32.data() + j * sketch_size;
+            if (has_unit) {
+                for (size_t i = 0; i < sketch_size; ++i) dst_f32[i] = float(centered[i]);
+            } else {
+                std::fill_n(dst_f32, sketch_size, 0.0f);
             }
         }
         if (!fallback) continue;
@@ -509,49 +832,60 @@ inline void build_corr_forest(const double* chunk, size_t rows, size_t cols,
         double entropy = features[byte_entropy * cols + j];
         double uni_byte_cost = entropy * 8. * (fit >= .85 || entropy < 4.5 ? .85 : 1.);
         double baseline = std::min(features[diff_bitwidth * cols + j], uni_byte_cost);
-        if (fit >= 0.85) {
-            auto* points = decimals.data() + j * count;
-            auto* next_points = next_decimals.data() + j * count;
-            decimal_columns[j] = points;
-            next_columns[j] = next_points;
-            unsigned exponent = decimal_scale(raw, count);
-            ResidualBounds range;
-            for (size_t i = 0; i < count; ++i) {
-                points[i] = decimal_point(raw[i], exponent);
-                next_points[i] = decimal_point(adjacent[j * count + i], exponent);
-                if (points[i].valid) range.add(points[i].integer);
-            }
-            if (fit == 1. && range.low <= range.high)
-                baseline = std::min(baseline, double(range.bit_width()));
-        }
         if (features[repeat_rate * cols + j] >= 0.70) baseline = 0;
-        baselines[j] = baseline;
+        ws.baselines[j] = baseline;
     }
 
-    std::vector<std::vector<SketchEdge>> targets(cols);
-    std::vector<std::vector<int32_t>> incoming(cols);
+    auto ensure_decimal = [&](size_t j) {
+        if (ws.decimal_ready[j]) return;
+        ws.decimal_ready[j] = 1;
+        double fit = features[decimal_fit_rate * cols + j];
+        if (fit < 0.85) return;
+        const U* raw = ws.sketch.data() + j * count;
+        auto* points = ws.decimals.data() + j * count;
+        auto* next_points = ws.next_decimals.data() + j * count;
+        ws.decimal_columns[j] = points;
+        ws.next_columns[j] = next_points;
+        unsigned exponent = decimal_scale_fast(raw, count);
+        if (out_exps) out_exps[j] = int8_t(exponent);
+        ResidualBounds range;
+        scale_words_avx2(raw, count, exponent, points, &range);
+        scale_words_avx2(ws.adjacent.data() + j * count, count, exponent, next_points, nullptr);
+        if (features[repeat_rate * cols + j] < 0.70 && fit == 1. && range.low <= range.high)
+            ws.baselines[j] = std::min(ws.baselines[j], double(range.bit_width()));
+    };
+
+    if (ws.targets.size() < cols) ws.targets.resize(cols);
+    for (size_t j = 0; j < cols; ++j) ws.targets[j].clear();
+    if (ws.incoming.size() < cols) ws.incoming.resize(cols);
+    for (size_t j = 0; j < cols; ++j) ws.incoming[j].clear();
+
     auto edge_gain = [&](size_t anchor, size_t target, double correlation) {
         if (correlation <= 0 || correlation < threshold) return 0.;
         double gain = correlation;
         if (fallback) {
-            double baseline = baselines[target];
+            if (ws.baselines[target] <= 0) return 0.;
+            ensure_decimal(target);
+            double baseline = ws.baselines[target];
             if (baseline <= 0) return 0.;
+            ensure_decimal(anchor);
             double margin = !previous || previous[target] == int32_t(anchor)
                 ? delta : std::min(1., 1.5 * delta);
-            gain = baseline - residual_sketch_cost(sketch.data() + anchor * count,
-                sketch.data() + target * count, adjacent.data() + anchor * count,
-                adjacent.data() + target * count, decimal_columns[anchor], decimal_columns[target],
-                next_columns[anchor], next_columns[target], count, rows, allow_zstd_residual);
+            gain = baseline - residual_sketch_cost(ws.sketch.data() + anchor * count,
+                ws.sketch.data() + target * count, ws.adjacent.data() + anchor * count,
+                ws.adjacent.data() + target * count, ws.decimal_columns[anchor], ws.decimal_columns[target],
+                ws.next_columns[anchor], ws.next_columns[target], count, rows, allow_zstd_residual,
+                row_idx);
             if (gain <= margin * baseline) return 0.;
         }
         return gain;
     };
     auto live_correlation = [&](size_t left, size_t right) {
-        U shared = valid[left] & valid[right];
+        U shared = ws.valid[left] & ws.valid[right];
         double corr = shared == full
-            ? sketch_dot(unit.data() + left * count, unit.data() + right * count, count)
-            : shared_correlation(normalized.data() + left * count,
-                                 normalized.data() + right * count, shared);
+            ? sketch_dot(ws.unit.data() + left * count, ws.unit.data() + right * count, count)
+            : shared_correlation(ws.normalized.data() + left * count,
+                                 ws.normalized.data() + right * count, shared);
         return std::min(std::abs(corr), 1.);
     };
     if (reuse_forest && previous) {
@@ -571,34 +905,65 @@ inline void build_corr_forest(const double* chunk, size_t rows, size_t cols,
         }
         std::fill_n(parents, cols, -1);
     }
-    std::vector<BestNeighbors> candidates;
-    if (top_k && top_k < cols) {
-        candidates.reserve(cols);
-        for (size_t j = 0; j < cols; ++j) candidates.emplace_back(top_k);
+    const bool use_candidates = top_k && top_k < cols;
+    if (use_candidates) {
+        ws.candidates.clear();
+        ws.candidates.reserve(cols);
+        for (size_t j = 0; j < cols; ++j) ws.candidates.emplace_back(top_k);
+    } else {
+        ws.candidates.clear();
     }
     auto add_edge = [&](size_t anchor, size_t target, double correlation) {
         double gain = edge_gain(anchor, target, correlation);
         if (gain <= 0) return;
-        targets[anchor].push_back({int32_t(target), gain});
-        if (max_depth == 1) incoming[target].push_back(int32_t(anchor));
+        ws.targets[anchor].push_back({int32_t(target), gain});
+        if (max_depth == 1) ws.incoming[target].push_back(int32_t(anchor));
     };
-    for (size_t left = 0; left < cols; ++left) {
-        for (size_t right = left + 1; right < cols; ++right) {
-            if (fallback && baselines[left] <= 0 && baselines[right] <= 0) continue;
-            double weight = live_correlation(left, right);
-            if (weight <= 0 || weight < threshold) continue;
-            if (candidates.empty()) {
-                add_edge(left, right, weight);
-                add_edge(right, left, weight);
-            } else {
-                candidates[left].add({int32_t(right), weight});
-                candidates[right].add({int32_t(left), weight});
+    if (use_gemm) {
+        constexpr size_t strip_rows = 32;
+        ws.corr_strip.resize(strip_rows * cols);
+        const float filter_thresh = float(std::max(0.0, threshold - 1e-4));
+        for (size_t bi = 0; bi < cols; bi += strip_rows) {
+            const size_t i_end = std::min(cols, bi + strip_rows);
+            gemm_strip_f32(ws.unit_f32.data(), cols, bi, i_end, ws.corr_strip.data());
+            for (size_t left = bi; left < i_end; ++left) {
+                const float* row_corr = ws.corr_strip.data() + (left - bi) * cols;
+                const bool left_full = ws.valid[left] == full;
+                const bool left_zero = fallback && ws.baselines[left] <= 0;
+                for (size_t right = left + 1; right < cols; ++right) {
+                    if (left_zero && ws.baselines[right] <= 0) continue;
+                    if (left_full && ws.valid[right] == full && std::abs(row_corr[right]) < filter_thresh) continue;
+                    double weight = live_correlation(left, right);
+                    if (weight <= 0 || weight < threshold) continue;
+                    if (!use_candidates) {
+                        add_edge(left, right, weight);
+                        add_edge(right, left, weight);
+                    } else {
+                        ws.candidates[left].add({int32_t(right), weight});
+                        ws.candidates[right].add({int32_t(left), weight});
+                    }
+                }
+            }
+        }
+    } else {
+        for (size_t left = 0; left < cols; ++left) {
+            for (size_t right = left + 1; right < cols; ++right) {
+                if (fallback && ws.baselines[left] <= 0 && ws.baselines[right] <= 0) continue;
+                double weight = live_correlation(left, right);
+                if (weight <= 0 || weight < threshold) continue;
+                if (!use_candidates) {
+                    add_edge(left, right, weight);
+                    add_edge(right, left, weight);
+                } else {
+                    ws.candidates[left].add({int32_t(right), weight});
+                    ws.candidates[right].add({int32_t(left), weight});
+                }
             }
         }
     }
-    for (size_t target = 0; target < candidates.size(); ++target) {
+    for (size_t target = 0; target < ws.candidates.size(); ++target) {
         int32_t prior = previous ? previous[target] : -1;
-        auto& shortlist = candidates[target];
+        auto& shortlist = ws.candidates[target];
         auto end = shortlist.edges.begin() + shortlist.size;
         if (prior >= 0 && size_t(prior) < cols && size_t(prior) != target &&
             std::none_of(shortlist.edges.begin(), end, [&](SketchEdge edge) { return edge.channel == prior; })) {
@@ -617,7 +982,8 @@ inline void build_corr_forest(const double* chunk, size_t rows, size_t cols,
     }
 
     if (max_depth != 1) {
-        build_deep_forest(targets, max_depth, delta, previous, parents);
+        std::vector<std::vector<SketchEdge>> scoped_targets(ws.targets.begin(), ws.targets.begin() + cols);
+        build_deep_forest(scoped_targets, max_depth, delta, previous, parents);
         return;
     }
 
@@ -632,7 +998,7 @@ inline void build_corr_forest(const double* chunk, size_t rows, size_t cols,
             if (dirty[anchor]) {
                 long double weight = 0;
                 size_t retained = 0;
-                for (auto edge : targets[anchor]) {
+                for (auto edge : ws.targets[anchor]) {
                     if (!remaining[edge.channel]) continue;
                     weight += edge.weight;
                     retained += previous && previous[edge.channel] == int32_t(anchor);
@@ -650,14 +1016,37 @@ inline void build_corr_forest(const double* chunk, size_t rows, size_t cols,
         if (best == cols) break;
         auto remove = [&](size_t channel) {
             remaining[channel] = false;
-            for (auto anchor : incoming[channel]) dirty[anchor] = true;
+            for (auto anchor : ws.incoming[channel]) dirty[anchor] = true;
         };
         remove(best);
-        for (auto edge : targets[best]) {
+        for (auto edge : ws.targets[best]) {
             if (!remaining[edge.channel]) continue;
             parents[edge.channel] = int32_t(best);
             remove(edge.channel);
         }
     }
+}
+
+inline void build_corr_forest(const double* chunk, size_t rows, size_t cols,
+                              double threshold, double delta, bool fallback,
+                              const int32_t* previous, const double* features, int32_t* parents,
+                              int max_depth, bool allow_zstd_residual = true,
+                              bool reuse_forest = false, size_t top_k = neighbor_limit,
+                              bool* reused = nullptr) {
+    static thread_local GraphWorkspace ws;
+    build_corr_forest_impl(chunk, nullptr, rows, cols, threshold, delta, fallback,
+                           previous, features, parents, max_depth, allow_zstd_residual,
+                           reuse_forest, top_k, reused, ws);
+}
+
+inline void build_corr_forest_transposed(const U* transposed, size_t rows, size_t cols,
+                                         double threshold, double delta, bool fallback,
+                                         const int32_t* previous, const double* features, int32_t* parents,
+                                         int max_depth, bool allow_zstd_residual, bool reuse_forest,
+                                         size_t top_k, bool* reused, GraphWorkspace& ws,
+                                         int8_t* out_exps = nullptr) {
+    build_corr_forest_impl(nullptr, transposed, rows, cols, threshold, delta, fallback,
+                           previous, features, parents, max_depth, allow_zstd_residual,
+                           reuse_forest, top_k, reused, ws, out_exps);
 }
 }

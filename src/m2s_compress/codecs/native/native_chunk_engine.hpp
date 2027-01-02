@@ -329,8 +329,12 @@ struct NativeChunkEngine {
     std::vector<U> transposed;
     std::vector<double> features;
     std::vector<int32_t> parents, previous;
+    std::vector<int8_t> cached_exps;
     std::vector<AnchorScaleCache> scaled;
     std::vector<uint8_t> frame, scratch;
+    BitWriter col_out;
+    ResidualEncodeScratch encode_scratch;
+    GraphWorkspace graph_ws;
     explicit NativeChunkEngine(EngineConfig config)
         : config(config), router(config.bandwidth, config.e2e, config.mode, config.cache) {
         require(config.cols < (1u << 31) && config.fixed_tag >= 0 && config.fixed_tag < 12 && config.depth >= 0);
@@ -380,11 +384,12 @@ struct NativeChunkEngine {
         bool gated = config.mv && config.mv_bypass && config.e2e && cols >= 2;
         if (gated || config.routing || (config.mv && (!frozen || !config.path_a_only))) {
             features.resize(cols * feature_count);
-            extract_chunk_features(input, rows, cols, features.data());
+            extract_chunk_features_transposed(transposed.data(), rows, cols, features.data());
         }
         stats.sketch_s = elapsed(start);
         start = Clock::now();
         parents.assign(cols, -1);
+        cached_exps.assign(cols, int8_t(-1));
         ChunkModeCost::Features mean{};
         const bool reuse_forest = config.reuse_forest == 1 && config.mv && cols >= 32 && !frozen;
         if (gated || reuse_forest) {
@@ -407,10 +412,10 @@ struct NativeChunkEngine {
             const bool verify = reuse_forest && last_graph_chunk && last_graph_chunk + 1 == chunk_index &&
                                 chunk_index % 8 != 1 && drift < .12;
             bool reused = false;
-            build_corr_forest(input, rows, cols, config.threshold, config.delta, config.fallback,
-                              !config.reuse_forest || previous.empty() ? nullptr : previous.data(),
-                              features.data(), parents.data(), config.depth, zstd_residual, verify,
-                              config.top_k, &reused);
+            build_corr_forest_transposed(transposed.data(), rows, cols, config.threshold, config.delta, config.fallback,
+                                         !config.reuse_forest || previous.empty() ? nullptr : previous.data(),
+                                         features.data(), parents.data(), config.depth, zstd_residual, verify,
+                                         config.top_k, &reused, graph_ws, cached_exps.data());
             stats.forest_reused_chunks = reused;
             stats.forest_rebuilt_chunks = !reused;
             graph_mean = mean;
@@ -419,8 +424,8 @@ struct NativeChunkEngine {
         }
         ResidualTiming timing;
         if (config.mv && !stats.mv_bypassed) {
-            scaled.resize(cols);
-            for (auto& entry : scaled) entry.points.clear();
+            if (scaled.size() != cols) scaled.resize(cols);
+            for (auto& entry : scaled) entry.invalidate();
         }
         stats.mv_s = elapsed(start);
 
@@ -430,7 +435,7 @@ struct NativeChunkEngine {
         stats.encode_s += elapsed(start);
         size_t edges = 0;
         for (size_t j = 0; j < cols; ++j) {
-            BitWriter out;
+            col_out.reset();
             const U* words = transposed.data() + j * rows;
             int32_t parent = parents[j];
             bool path_a = parent >= 0 && ((frozen && config.path_a_only) ||
@@ -441,23 +446,20 @@ struct NativeChunkEngine {
             if (parent >= 0) {
                 start = Clock::now();
                 const U* anchor = transposed.data() + size_t(parent) * rows;
-                if (path_a) mv_a_encode(out, anchor, words, rows, zstd_residual,
-                                        &scaled[parent], &scaled[j], &timing);
-                else mv_b_encode(out, anchor, words, rows, zstd_residual, &timing);
+                if (path_a) mv_a_encode(col_out, anchor, words, rows, zstd_residual,
+                                        &scaled[parent], &scaled[j], &timing, &encode_scratch,
+                                        cached_exps[parent], cached_exps[j]);
+                else mv_b_encode(col_out, anchor, words, rows, zstd_residual, &timing, &encode_scratch);
                 tag = path_a ? 1 : 2;
                 counter = 12 + tag;
                 ++edges;
                 stats.mv_s += elapsed(start);
             } else {
                 start = Clock::now();
-                uint8_t* fast = nullptr;
-                size_t size = 0;
-                int status = config.const_rle ? try_const_rle(words, rows, &fast, &size) : 1;
+                int status = config.const_rle ? try_const_rle_into(words, rows, col_out.data) : 1;
                 require(status >= 0);
-                std::unique_ptr<uint8_t, decltype(&std::free)> buffer(fast, std::free);
                 if (status == 0) {
                     tag = counter = 12;
-                    out.put_bytes(fast, size);
                     stats.encode_s += elapsed(start);
                 } else {
                     tag = config.fixed_tag;
@@ -472,12 +474,12 @@ struct NativeChunkEngine {
                         stats.route_s += elapsed(start);
                     }
                     start = Clock::now();
-                    encode_root(out, tag, words, rows, scratch);
+                    encode_root(col_out, tag, words, rows, scratch);
                     double seconds = elapsed(start);
                     stats.encode_s += seconds;
                     if (config.routing) {
                         start = Clock::now();
-                        router.update(selection, f, j, seconds, out.data.size(), rows * 8);
+                        router.update(selection, f, j, seconds, col_out.data.size(), rows * 8);
                         stats.route_s += elapsed(start);
                     }
                     flags = is_lz4(tag);
@@ -491,10 +493,10 @@ struct NativeChunkEngine {
                 std::memcpy(dest, &zone, sizeof(zone));
             }
             size_t offset = frame.size() - payload_start;
-            require(out.data.size() <= UINT32_MAX - offset);
-            DirectoryEntry entry{tag, flags, 0, parent, uint32_t(offset), uint32_t(out.data.size())};
+            require(col_out.data.size() <= UINT32_MAX - offset);
+            DirectoryEntry entry{tag, flags, 0, parent, uint32_t(offset), uint32_t(col_out.data.size())};
             std::memcpy(frame.data() + 8 + j * sizeof(entry), &entry, sizeof(entry));
-            frame.insert(frame.end(), out.data.begin(), out.data.end());
+            frame.insert(frame.end(), col_out.data.begin(), col_out.data.end());
             ++stats.counts[counter];
             stats.encode_s += elapsed(start);
         }

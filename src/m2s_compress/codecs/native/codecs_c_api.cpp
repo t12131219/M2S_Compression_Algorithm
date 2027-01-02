@@ -185,7 +185,7 @@ extern "C" int m2s_build_forest_from_weights(const double* weights, size_t cols,
     } catch (...) { return -1; }
 }
 
-extern "C" int m2s_try_const_rle_encode(const U* input, size_t n, uint8_t** out, size_t* length) {
+extern "C" int m2s_try_const_rle_encode(const U* input, size_t n, uint8_t** out, size_t* length) noexcept {
     return try_const_rle(input, n, out, length);
 }
 
@@ -609,14 +609,17 @@ extern "C" int m2s_stream_decode_native(const uint8_t* data, size_t size,
 extern "C" int m2s_decode_parallel(const q::Index* index, int threads,
                                    double* output, q::Stats* stats) noexcept {
     return q::timed(stats, [&](q::Stats& counters) {
-        q::parallel(index->chunks.size(), threads, counters, [&](size_t first, size_t end, q::Stats& local) {
+        q::parallel_dynamic(index->chunks.size(), threads, counters, [&](auto next_batch, q::Stats& local) {
             DecodeWorkspace ws;
-            for (size_t i = first; i < end; ++i) {
-                const auto& chunk = index->chunks[i];
-                auto* dest = reinterpret_cast<U*>(output) + chunk.start_row * index->cols;
-                decode_chunk_into(chunk.data, chunk.size, index->cols, chunk.rows, dest, chunk.zone_map, ws);
-                local.bytes_read += chunk.size;
-                local.cols_decoded += index->cols;
+            size_t first = 0, end = 0;
+            while (next_batch(first, end)) {
+                for (size_t i = first; i < end; ++i) {
+                    const auto& chunk = index->chunks[i];
+                    auto* dest = reinterpret_cast<U*>(output) + chunk.start_row * index->cols;
+                    decode_chunk_into(chunk.data, chunk.size, index->cols, chunk.rows, dest, chunk.zone_map, ws);
+                    local.bytes_read += chunk.size;
+                    local.cols_decoded += index->cols;
+                }
             }
         });
     }, true);
@@ -628,8 +631,22 @@ int parallel_sum(const q::Index& index, const size_t* cols, size_t k, int thread
     return q::timed(stats, [&](q::Stats& counters) {
         q::check_columns(index, cols, k);
         std::vector<double> partials(index.chunks.size() * k);
-        q::parallel(index.chunks.size(), threads, counters, [&](size_t first, size_t end, q::Stats& local) {
-            if (k) q::sum_chunks<Columns>(index, cols, k, first, end, true, partials.data(), local);
+        q::parallel_dynamic(index.chunks.size(), threads, counters, [&](auto next_batch, q::Stats& local) {
+            if (!k) return;
+            q::QueryWorkspace ws;
+            size_t first = 0, end = 0;
+            while (next_batch(first, end)) {
+                for (size_t i = first; i < end; ++i) {
+                    const auto& chunk = index.chunks[i];
+                    Columns cache(chunk, index.cols, ws, local, true, k == 1);
+                    for (size_t j = 0; j < k; ++j) {
+                        const auto* values = cache.get(cols[j]);
+                        double sum = 0;
+                        for (size_t r = 0; r < chunk.rows; ++r) sum += values[r];
+                        partials[i * k + j] = sum;
+                    }
+                }
+            }
         });
         q::reduce(partials, k, output);
     }, true);
@@ -645,8 +662,18 @@ extern "C" int m2s_raw_parallel_scan_sum(const q::Index* index, const size_t* co
     if (sum) return parallel_sum<q::RawColumns>(*index, cols, k, threads, output, stats);
     return q::timed(stats, [&](q::Stats& counters) {
         q::check_columns(*index, cols, k);
-        q::parallel(index->chunks.size(), threads, counters, [&](size_t first, size_t end, q::Stats& local) {
-            if (k) q::scan<q::RawColumns>(*index, cols, k, first, end, true, output, local, 0, index->rows);
+        q::parallel_dynamic(index->chunks.size(), threads, counters, [&](auto next_batch, q::Stats& local) {
+            if (!k) return;
+            q::QueryWorkspace ws;
+            size_t first = 0, end = 0;
+            while (next_batch(first, end)) {
+                for (size_t i = first; i < end; ++i) {
+                    const auto& chunk = index->chunks[i];
+                    q::RawColumns cache(chunk, index->cols, ws, local, true, k == 1);
+                    for (size_t j = 0; j < k; ++j)
+                        std::memcpy(output + j * index->rows + chunk.start_row, cache.get(cols[j]), chunk.rows * 8);
+                }
+            }
         });
     }, true);
 }

@@ -73,42 +73,55 @@ inline bool mv_a_residual(IntegerModel model, DecimalPoint x, DecimalPoint y, I&
 }
 struct AnchorScaleCache {
     unsigned exponent = 0;
+    bool ready = false;
     std::vector<DecimalPoint> points;
 
-    void scaled_column(const U* words, size_t n) {
-        if (!points.empty()) return;
-        exponent = decimal_scale(words, n);
-        points.resize(n);
+    void invalidate() { ready = false; }
+
+    void scaled_column(const U* words, size_t n, int known_exp = -1) {
+        if (ready && points.size() == n) return;
+        exponent = known_exp >= 0 ? unsigned(known_exp) : decimal_scale(words, n);
+        if (points.size() != n) points.resize(n);
+        ready = true;
         const __m256d factor = _mm256_set1_pd(powers[exponent]);
         const __m256d sign = _mm256_set1_pd(-0.);
         const __m256d half = _mm256_set1_pd(.5);
+        const __m256d high_bound = _mm256_set1_pd(0x1p63);
+        const __m256d low_bound = _mm256_set1_pd(-0x1p63);
+        const __m256d one_d = _mm256_set1_pd(1.);
         const __m256i exp_mask = _mm256_set1_epi64x(0x7ff0000000000000LL);
         const __m256i zero = _mm256_setzero_si256();
         const __m256i one = _mm256_set1_epi64x(-1);
         size_t i = 0;
+        DecimalPoint* dst = points.data();
         for (; i + 4 <= n; i += 4) {
             __m256i bits = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(words + i));
             __m256i exp = _mm256_and_si256(bits, exp_mask);
             __m256i invalid = _mm256_or_si256(_mm256_cmpeq_epi64(exp, zero), _mm256_cmpeq_epi64(exp, exp_mask));
             __m256i valid = _mm256_or_si256(_mm256_andnot_si256(invalid, one), _mm256_cmpeq_epi64(bits, zero));
-            __m256d raw = _mm256_castsi256_pd(_mm256_and_si256(bits, valid));
+            __m256d raw0 = _mm256_castsi256_pd(_mm256_and_si256(bits, valid));
+            __m256d in_range = _mm256_cmp_pd(_mm256_andnot_pd(sign, raw0), high_bound, _CMP_LE_OQ);
+            __m256d valid_d = _mm256_and_pd(_mm256_castsi256_pd(valid), in_range);
+            __m256d raw = _mm256_and_pd(raw0, in_range);
             __m256d scaled = _mm256_mul_pd(raw, factor);
             __m256d truncated = _mm256_round_pd(scaled, _MM_FROUND_TO_ZERO | _MM_FROUND_NO_EXC);
             __m256d fraction = _mm256_andnot_pd(sign, _mm256_sub_pd(scaled, truncated));
             __m256d round_up = _mm256_cmp_pd(fraction, half, _CMP_GE_OQ);
-            __m256d increment = _mm256_or_pd(_mm256_and_pd(scaled, sign), _mm256_set1_pd(1.));
+            __m256d increment = _mm256_or_pd(_mm256_and_pd(scaled, sign), one_d);
             __m256d rounded = _mm256_add_pd(truncated, _mm256_and_pd(increment, round_up));
-            __m256d low = _mm256_cmp_pd(rounded, _mm256_set1_pd(-0x1p63), _CMP_GE_OQ);
-            __m256d high = _mm256_cmp_pd(rounded, _mm256_set1_pd(0x1p63), _CMP_LT_OQ);
+            __m256d low = _mm256_cmp_pd(rounded, low_bound, _CMP_GE_OQ);
+            __m256d high = _mm256_cmp_pd(rounded, high_bound, _CMP_LT_OQ);
             __m256d roundtrip = _mm256_cmp_pd(raw, _mm256_div_pd(rounded, factor), _CMP_EQ_OQ);
-            int mask = _mm256_movemask_pd(_mm256_and_pd(_mm256_castsi256_pd(valid),
+            int mask = _mm256_movemask_pd(_mm256_and_pd(valid_d,
                                                          _mm256_and_pd(roundtrip, _mm256_and_pd(low, high))));
             alignas(32) double lanes[4];
             _mm256_store_pd(lanes, rounded);
-            for (unsigned lane = 0; lane < 4; ++lane)
-                if ((mask >> lane) & 1) points[i + lane] = {I(lanes[lane]), true};
+            for (unsigned lane = 0; lane < 4; ++lane) {
+                if ((mask >> lane) & 1) dst[i + lane] = {I(lanes[lane]), true};
+                else dst[i + lane] = {0, false};
+            }
         }
-        for (; i < n; ++i) points[i] = decimal_point(words[i], exponent);
+        for (; i < n; ++i) dst[i] = decimal_point(words[i], exponent);
     }
 };
 struct ResidualTiming {
@@ -121,13 +134,15 @@ struct ResidualTiming {
 };
 inline void mv_a_encode(BitWriter& out, const U* anchor, const U* target, size_t n,
                         bool allow_zstd_residual = true, AnchorScaleCache* anchor_cache = nullptr,
-                        AnchorScaleCache* target_cache = nullptr, ResidualTiming* timing = nullptr) {
+                        AnchorScaleCache* target_cache = nullptr, ResidualTiming* timing = nullptr,
+                        ResidualEncodeScratch* encode_scratch = nullptr,
+                        int anchor_exp = -1, int target_exp = -1) {
     auto start = timing ? ResidualTiming::Clock::now() : ResidualTiming::Clock::time_point{};
     AnchorScaleCache local_anchor, local_target;
     auto& a = anchor_cache ? *anchor_cache : local_anchor;
     auto& t = target_cache ? *target_cache : local_target;
-    a.scaled_column(anchor, n);
-    t.scaled_column(target, n);
+    a.scaled_column(anchor, n, anchor_exp);
+    t.scaled_column(target, n, target_exp);
     unsigned ea = a.exponent, et = t.exponent;
     auto x = [&](size_t i) { return a.points[i]; };
     auto y = [&](size_t i) { return t.points[i]; };
@@ -137,22 +152,25 @@ inline void mv_a_encode(BitWriter& out, const U* anchor, const U* target, size_t
     out.put(et, 4);
     out.put(U(model.slope), 64);
     out.put(U(model.intercept), 64);
-    std::vector<I> residuals(n);
-    std::vector<Patch> patches;
+    ResidualEncodeScratch local_scratch;
+    auto& scratch = encode_scratch ? *encode_scratch : local_scratch;
+    scratch.residuals.resize(n);
+    scratch.patches.clear();
+    I* res = scratch.residuals.data();
     I placeholder = 0;
     for (size_t i = 0; i < n; ++i) {
-        if (mv_a_residual(model, x(i), y(i), residuals[i])) {
-            placeholder = residuals[i];
+        if (mv_a_residual(model, x(i), y(i), res[i])) {
+            placeholder = res[i];
             continue;
         }
-        patches.push_back({i, target[i]});
+        scratch.patches.push_back({i, target[i]});
     }
-    for (auto patch : patches) residuals[patch.index] = placeholder;
+    for (auto patch : scratch.patches) res[patch.index] = placeholder;
     unsigned index_width = width(n - 1);
-    size_t patch_bits = index_width + 1 + patches.size() * (index_width + 64);
+    size_t patch_bits = index_width + 1 + scratch.patches.size() * (index_width + 64);
     if (timing) start = ResidualTiming::Clock::now();
-    pack_residuals(out, residuals, false, patch_bits, allow_zstd_residual);
-    pack_patches(out, patches, index_width);
+    pack_residuals_with_scratch(out, res, n, false, scratch, patch_bits, allow_zstd_residual);
+    pack_patches(out, scratch.patches, index_width);
     if (timing) timing->pack_s += ResidualTiming::elapsed(start);
 }
 struct AnchorDecodeEntry {
@@ -350,13 +368,17 @@ inline I mv_b_residual(FloatModel model, U anchor, U target) {
     return signed_word(zigzag(diff) ^ sign);
 }
 inline void mv_b_encode(BitWriter& out, const U* anchor, const U* target, size_t n,
-                        bool allow_zstd_residual = true, ResidualTiming* timing = nullptr) {
+                        bool allow_zstd_residual = true, ResidualTiming* timing = nullptr,
+                        ResidualEncodeScratch* encode_scratch = nullptr) {
     auto start = timing ? ResidualTiming::Clock::now() : ResidualTiming::Clock::time_point{};
     auto model = mv_b_model(anchor, target, n);
     if (timing) timing->fit_s += ResidualTiming::elapsed(start);
     out.put(bits(model.slope), 64);
     out.put(bits(model.intercept), 64);
-    std::vector<I> residuals(n);
+    ResidualEncodeScratch local_scratch;
+    auto& scratch = encode_scratch ? *encode_scratch : local_scratch;
+    scratch.residuals.resize(n);
+    I* res = scratch.residuals.data();
     const __m256d alpha = _mm256_set1_pd(model.slope), beta = _mm256_set1_pd(model.intercept);
     const __m256d nan = _mm256_castsi256_pd(_mm256_set1_epi64x(0x7ff8000000000000LL));
     const __m256i sign_bits = _mm256_set1_epi64x(INT64_MIN);
@@ -373,11 +395,11 @@ inline void mv_b_encode(BitWriter& out, const U* anchor, const U* target, size_t
         prediction = _mm256_blendv_pd(prediction, nan, _mm256_cmp_pd(prediction, prediction, _CMP_UNORD_Q));
         auto diff = _mm256_sub_epi64(order(y), order(_mm256_castpd_si256(prediction)));
         auto zigzag = _mm256_xor_si256(_mm256_slli_epi64(diff, 1), _mm256_cmpgt_epi64(zero, diff));
-        _mm256_storeu_si256(reinterpret_cast<__m256i*>(residuals.data() + i), _mm256_xor_si256(zigzag, sign_bits));
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(res + i), _mm256_xor_si256(zigzag, sign_bits));
     }
-    for (; i < n; ++i) residuals[i] = mv_b_residual(model, anchor[i], target[i]);
+    for (; i < n; ++i) res[i] = mv_b_residual(model, anchor[i], target[i]);
     if (timing) start = ResidualTiming::Clock::now();
-    pack_residuals(out, residuals, true, 0, allow_zstd_residual);
+    pack_residuals_with_scratch(out, res, n, true, scratch, 0, allow_zstd_residual);
     if (timing) timing->pack_s += ResidualTiming::elapsed(start);
 }
 inline void mv_b_decode_with_scratch(BitReader& in, const U* anchor, U* target, size_t n,
